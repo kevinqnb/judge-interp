@@ -51,6 +51,7 @@ params:
     alpha_levels: 12   # the density fade is drawn in this many opacity steps (one polyline per run of equal opacity)
     shuffled_auroc_tolerance: 0.05   # the shuffled-label baseline's AUROC must be within this of 0.5
     figsize: [3.0, 3.0]
+  bilinear: null   # low-rank bilinear pair probe (analysis/bilinear_pairs.py): null = off, else its settings
   run_controls: true
   # probes only, TRAINING-label shuffle control (leakage check): the test AUROC is averaged over n_train_label_shuffles
   # probes, each refit on permuted TRAIN labels and scored on the real test labels; it must be within the tolerance of 0.5
