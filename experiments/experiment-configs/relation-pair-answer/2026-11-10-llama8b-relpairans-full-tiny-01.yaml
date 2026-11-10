@@ -22,9 +22,12 @@ params:
     intra_document:k1: 1
   # full | values: the prompt of relation_pair_detection | relation_pair_values
   prompt: full
-  # rows whose every slot is compared with an uncached forward of prompt + answers so far: max |dP(true)| (bf16 noise)
+  # rows whose every slot is compared with an uncached forward of prompt + answers so far: max |dP(true)|. bf16 noise:
+  # the -01 tiny runs (atol 0.05) failed at 0.052-0.154; on CPU float32 the two paths agree exactly, bf16 paths differ
+  # by up to 0.125 in the logit gap, each 0.01-0.02 from float32. 0.2 bounds that noise; a caching bug that masks the
+  # prefix would move P(true) far more.
   decode_check_n: 6
-  decode_check_atol: 0.05
+  decode_check_atol: 0.2
   # rows rescored, identical logits required
   determinism_check_n: 2
   # rows also decoded freely (greedy) and saved; 10 full-format answer lines are ~120 tokens
