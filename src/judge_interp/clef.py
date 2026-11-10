@@ -83,11 +83,11 @@ The primary entity is the field `{primary}`: {primary_desc}.
 The conditions are:
 {conditions}
 
-The document may describe many items of the kind this record describes. Is the PRIMARY ENTITY correctly associated with the CONDITIONS in the CONTEXT (the {context_description})? That is: does the primary entity belong to the same single item as every one of the conditions? Answer true only if it is related to all of them. Answer false if it is not related to one or more of them, for example because it belongs to a different item than they do. A value that does not appear in the CONTEXT cannot be associated with anything in it.
+A subject is one specific thing that the CONTEXT describes with several values together: for example one transaction, one event, one person, or one entry of a list. A subject is often implicit: the document may never name or number it, and it may exist only as a grouping of values, such as the cells of one table row, the lines of one form entry, or the details that a passage of free text gives about one thing. A document may describe many subjects of the same kind, and the same value may be used for more than one of them.
 
-The field names are part of the association. The primary entity and each condition must be what its field denotes for that item, as described above. A value that belongs to the same item but is listed under the wrong field (it is actually the value of a different field) makes the association fail: answer false.
+Do the PRIMARY ENTITY and all the CONDITIONS share a common subject in the CONTEXT (the {context_description})? Answer true if, somewhere in the CONTEXT, the primary entity and every one of the conditions are used together to describe one and the same subject, each as the field it is listed under. Answer false if no single subject is described by all of them, even though each may be a genuine value of the CONTEXT. This is the only criterion.
 
-Judge only against the CONTEXT. Do not use outside knowledge about the entities involved, and do not guess when the evidence is unclear: unclear evidence means false."""
+To decide, it helps to link the primary entity and each condition to the subject (or subjects) it describes in the CONTEXT, and then to check whether one subject is common to all of them. Judge only against the CONTEXT; do not use outside knowledge about the entities involved."""
 
 _ONESHOT_QUESTION = """The EXTRACTED RECORD of the state is {record_description}, listed as one `field: value` per line. The fields present are:
 {types}

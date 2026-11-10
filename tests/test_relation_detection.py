@@ -205,8 +205,12 @@ def test_instructions_are_relational_and_name_only_line_fields():
         assert f"- {f}:" in text
     for f in ("advertiser", "agency", "gross_amount", "flight_from"):
         assert f"- {f}:" not in text
-    assert "same single item" in text
-    assert "The field names are part of the relation" in text and "listed under the wrong field" in text
+    assert "share a common subject" in text and "A subject is often implicit" in text and "This is the only criterion" in text
+    assert "link each entity to the subject" in text
+    # one criterion, dataset-independent wording: no type-check paragraph, nothing VRDU-specific outside the spec's own phrases
+    assert "The field names are part of the relation" not in text and "wrong field" not in text and "same single item" not in text
+    task = text[text.index("A subject is"):]
+    assert not any(w in task.lower() for w in ("line item", "spot", "order", "broadcast", "ocr"))
     assert "related: true" in text and "related: false" in text
     assert "<field>" not in text  # one verdict for the record, not one per field
     assert "padding space" in text and "closing quote" in text and "newline" in text

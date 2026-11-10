@@ -20,11 +20,9 @@ from judge_interp.relation_detection import (  # noqa: F401  (re-exported)
     run_rows,
 )
 from judge_interp.relation_detection import build_items as _build_relation_items
-from judge_interp.relation_detection import _HEADER as _DETECTION_HEADER
+from judge_interp.relation_detection import _PREAMBLE
 
-# The shared part (role, inputs, field list) is the detection header up to its second paragraph after the field list;
-# the split marker is the first words of the paragraph the grouping instructions replace.
-_REPLACED_FROM = "The document may describe many items of the kind this record describes."
+# The shared part (role, inputs, field list) is the detection preamble; the grouping task follows it.
 _GROUPING_TAIL = """The document may describe many similar items of the kind this record describes. Two entities are related if they are values of the same single item in the document, each under the field that denotes it for that item. An entity that is a genuine value of the document but belongs to a different item, or is listed under the wrong field, is not related to the others.
 
 Your task is to sort the entities into groups, so that each group holds exactly the entities that belong to one item. Go through the entities in the order they are listed:
@@ -35,8 +33,7 @@ Judge only against the context. Do not use outside knowledge, and do not guess w
 
 Answer with one line per entity, in the order listed, in the form `field: group N`."""
 
-assert _REPLACED_FROM in _DETECTION_HEADER
-_HEADER = _DETECTION_HEADER[: _DETECTION_HEADER.index(_REPLACED_FROM)] + _GROUPING_TAIL
+_HEADER = _PREAMBLE + _GROUPING_TAIL
 
 TASK_PARAMS = {"relation_grouping": (*ROW_PARAMS, "document_ids")}
 

@@ -24,8 +24,10 @@ def _params(**kw):
 
 def test_instructions_share_the_header_and_replace_the_verdict():
     g, d = rg.build_instructions(LINE), rd.build_instructions(LINE)
-    shared = d[: d.index("The document may describe many items")]
-    assert g.startswith(shared) and "- channel:" in g
+    shared = d[: d.index("A subject is")]
+    assert shared == rd._PREAMBLE.format(record_description=LINE.record_description, context_description=LINE.context_description,
+                                         types="\n".join(f"- {f}: {LINE.field_descriptions[f]}" for f in LINE.fields))
+    assert g.startswith(shared) and "- channel:" in g and "The document may describe many similar items" in g
     assert "related: true" not in g and "Do not judge entities one by one" not in g
     assert "first group where it is related to all of the entities" in g
     assert "{" not in g and "}" not in g   # no unformatted placeholder
