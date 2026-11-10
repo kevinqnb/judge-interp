@@ -23,6 +23,8 @@ params:
   judges:
     - {label: clef, judge: clef, run_id: 2026-11-09-clef-relpair-test-01}
     - {label: jev, judge: jev, run_id: 2026-11-09-jev-relpair-test-01}
+  # relation_pair_answer runs (the model's own answers), scored like judges: {label, run_id, prompt}
+  answers: []
   # pre-corruption pairs (identical prompt prefix to the twin's) may differ by at most this relative norm: bf16 noise
   # reached 0.13-0.14 on the -06 relset runs (Qwen L24, Llama L28); same value as relation_set_detection
   prefix_match_rtol: 0.25

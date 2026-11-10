@@ -13,7 +13,9 @@ as the LM saw it (asserted).
 The prompt variant is per model spec (``task``): ``relation_pair_detection`` (field names, three criteria) or
 ``relation_pair_values`` (values only, relatedness only; same rows, pair order and orientation). Two variants of one
 model are two methods of the same analysis, scored on the same pairs; ``params.comparisons`` adds a document-bootstrap
-interval of their AUROC difference.
+interval of their AUROC difference. ``params.answers`` adds behavioural methods: ``relation_pair_answer`` runs (the
+model's own constrained true / false answer per pair in one of those prompts; ``P(true)`` from the answer logits),
+joined by ``subset_id`` with the pair layout asserted equal to the LM runs'.
 
 1. Selection, train and test: pairs of CORRUPTED parents only (every invalid pair comes from a corrupted prompt, so
    clean-parent pairs would let a "this prompt is corrupted" detector pass as a pair detector), of the error types
@@ -333,6 +335,55 @@ def load_judge(spec: dict, runs_root: Path, fr: dict) -> dict:
             "extra": mod.resolution_metrics({"p_true": p, "determinism_max_abs_diff": float(metrics["determinism_max_abs_diff"])}) if judge == "jev" else {}}
 
 
+def load_answers(spec: dict, runs_root: Path, fr: dict, paths: dict) -> dict:
+    """One ``relation_pair_answer`` run (the model's own constrained answers in a probe prompt).
+
+    Returns:
+        ``{idx, probs, field_a, field_b, pair_position, extra}``: the frame positions of its pairs, ``P(true)`` for each,
+        their shown orientation and position, and its answer-format statistics.
+
+    Raises:
+        AssertionError: a failed run, another task or prompt, other data files than the config's test files, a pair
+            not in the frame or disagreeing with it, or ``P(true)`` that is not the softmax of the stored logits.
+    """
+    run_id = spec["run_id"]
+    run_dir = runs_root / run_id
+    manifest = json.loads((run_dir / "run.json").read_text())
+    metrics = json.loads((run_dir / "metrics.json").read_text())
+    params = yaml.safe_load((run_dir / "config.snapshot.yaml").read_text())["params"]
+    assert manifest["status"] == "success", f"{run_id}: status {manifest['status']!r}"
+    assert manifest["task"] == "relation_pair_answer", f"{run_id}: task {manifest['task']!r}"
+    assert params["prompt"] == spec["prompt"], f"{run_id}: prompt {params['prompt']!r}, expected {spec['prompt']!r}"
+    dspec = rr.load_dataset_spec(REPO_ROOT / params["dataset_config"])
+    assert REPO_ROOT / params["data_root"] / dspec.split_path.format(split=params["split"]) == paths["test_parents"], run_id
+    assert REPO_ROOT / params["data_root"] / params["subsets_path"].format(split=params["split"]) == paths["test_subsets"], run_id
+    with np.load(run_dir / "artifacts" / "pair_answers.npz", allow_pickle=False) as z:
+        d = {k: z[k] for k in ("subset_id", "doc_ids", "label_valid", "pair_id", "field_a", "field_b", "pair_position",
+                               "logit_true", "logit_false", "p_true")}
+    n = len(d["p_true"])
+    assert n == metrics["n_spans"] and len(set(d["subset_id"].tolist())) == n, run_id
+    unknown = [s for s in d["subset_id"].tolist() if s not in fr["index"]]
+    assert not unknown, f"{run_id}: {len(unknown)} pairs not in the subsets file, e.g. {unknown[:2]}"
+    idx = np.array([fr["index"][s] for s in d["subset_id"].tolist()], dtype=np.int64)
+    for name, got, want in (("label", d["label_valid"].astype(bool), fr["y"][idx]), ("document", d["doc_ids"], fr["doc"][idx]),
+                            ("pair id", d["pair_id"], fr["pair_id"][idx])):
+        assert (got == want).all(), f"{run_id}: stored {name} differs from the subsets file's"
+    p = d["p_true"].astype(np.float64)
+    assert np.allclose(p, 1.0 / (1.0 + np.exp(-(d["logit_true"] - d["logit_false"]))), atol=1e-9), f"{run_id}: p_true is not the softmax of the logits"
+    extra = {k: metrics[k] for k in ("mean_cand_mass", "min_cand_mass", "frac_top_token_is_candidate", "frac_answer_true",
+                                     "n_free_slots", "n_free_slots_in_format", "n_free_slots_agree")}
+    return {"idx": idx, "probs": p, "field_a": d["field_a"], "field_b": d["field_b"], "pair_position": d["pair_position"],
+            "extra": extra}
+
+
+def check_answer_layout(label: str, layout: dict, ans: dict) -> None:
+    """The answer run showed every pair the LM probes read at the same position and in the same orientation."""
+    shown = layout["pair_position"][ans["idx"]] >= 0
+    assert shown.any(), f"{label}: no pair in common with the LM runs"
+    for c in ("field_a", "field_b", "pair_position"):
+        assert (layout[c][ans["idx"]][shown] == ans[c][shown]).all(), f"{label}: {c} differs from the LM runs' layout"
+
+
 def check_judge_orientation(label: str, layout: dict, judge: dict) -> None:
     """The judge saw every pair the LM also read in the LM's orientation: primary = ``field_a``, condition = ``field_b``."""
     shown = layout["pair_position"][judge["idx"]] >= 0
@@ -420,7 +471,7 @@ def run(cfg: dict, runs_root: Path) -> dict:
     fig_dir.mkdir(parents=True, exist_ok=True)
     art_dir = out / "artifacts"
     art_dir.mkdir(parents=True, exist_ok=True)
-    labels = [s["label"] for s in (*p["models"], *p["judges"])]
+    labels = [s["label"] for s in (*p["models"], *p["judges"], *p["answers"])]
     assert labels and len(set(labels)) == len(labels), f"duplicate or no method labels {labels}"
     assert p["models"], "no model: the pair layout (position, orientation) strata need an LM run"
     paths = {k: REPO_ROOT / p[k] for k in ("train_subsets", "test_subsets", "train_parents", "test_parents")}
@@ -478,11 +529,15 @@ def run(cfg: dict, runs_root: Path) -> dict:
     judges = {spec["label"]: load_judge(spec, runs_root, fr_te) for spec in p["judges"]}
     for label, j in judges.items():
         check_judge_orientation(label, layout, j)
+    answers = {spec["label"]: load_answers(spec, runs_root, fr_te, paths) for spec in p["answers"]}
+    for label, a in answers.items():
+        check_answer_layout(label, layout, a)
 
     # Common set: corrupted-parent test pairs every method scored; then balanced.
     selected = set(np.flatnonzero(cand_te).tolist())
     scored = {**{k: set(np.flatnonzero(v["runs"]["te"]["pos"] >= 0).tolist()) & selected for k, v in lms.items()},
-              **{k: set(v["idx"].tolist()) & selected for k, v in judges.items()}}
+              **{k: set(v["idx"].tolist()) & selected for k, v in judges.items()},
+              **{k: set(v["idx"].tolist()) & selected for k, v in answers.items()}}
     common = sorted(set.intersection(*scored.values()))
     assert common, "no test pair was scored by every method"
     evaluated, bal_te = rs.balance_cells(fr_te, np.array(common), seed)
@@ -519,6 +574,14 @@ def run(cfg: dict, runs_root: Path) -> dict:
         np.savez_compressed(art_dir / f"{label}_test_predictions.npz", subset_id=ev["subset_id"], prob_valid=probs, label_valid=ev["y"])
         probs_by_method[label] = probs.astype(np.float64)
         metrics.update({f"{label}_{k}": v for k, v in {**score_method(label, ev, probs, p), "n_excluded_overlong": j["n_excluded"], **j["extra"]}.items()})
+
+    for spec in p["answers"]:
+        label, a = spec["label"], answers[spec["label"]]
+        at = {int(i): n for n, i in enumerate(a["idx"].tolist())}
+        probs = a["probs"][[at[int(i)] for i in evaluated]]
+        np.savez_compressed(art_dir / f"{label}_test_predictions.npz", subset_id=ev["subset_id"], prob_valid=probs, label_valid=ev["y"])
+        probs_by_method[label] = probs.astype(np.float64)
+        metrics.update({f"{label}_{k}": v for k, v in {**score_method(label, ev, probs, p), **a["extra"]}.items()})
 
     # Paired comparisons (e.g. two prompt variants of one model): AUROC(a) - AUROC(b) on the same pairs, with a
     # document-bootstrap interval (report n_boot resamples).

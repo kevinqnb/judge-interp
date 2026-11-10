@@ -89,6 +89,10 @@ relation criteria. `relation_pair_values`: `("value", "value ")` pairs, relatedn
 orientation. Variants of one model are separate methods on the same pairs; `comparisons` adds a document-bootstrap
 interval of their AUROC difference.
 
+**Behavioural answers** (`answers`). `relation_pair_answer` runs: the model's own constrained `true` / `false` answer
+per pair in one of the two prompts (its earlier answers fed back, never the labels); P(true) from the answer logits.
+Scored like a judge on the same pairs; the pair layout must equal the probes'.
+
 **Selection (train and test).** Pairs of corrupted parents of `error_types` only. With `drop_field_free_mismatch`, the
 pairs are dropped whose label would change if field assignment were ignored (the two values are one item's under
 other fields), so both variants share one label. Randomly balanced to 50/50 in every (error type, field pair) cell; the

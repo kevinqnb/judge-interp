@@ -21,6 +21,8 @@ params:
   # [a, b]: AUROC(a) - AUROC(b) on the evaluated pairs, document-bootstrap interval (report.n_boot resamples)
   comparisons: [[qwen_values, qwen_full], [llama_values, llama_full]]
   judges: []
+  # relation_pair_answer runs (the model's own answers), scored like judges: {label, run_id, prompt}
+  answers: []
   # pre-corruption pairs (identical prompt prefix to the twin's) may differ by at most this relative norm: bf16 noise
   # reached 0.13-0.14 on the -06 relset runs (Qwen L24, Llama L28); same value as relation_set_detection
   prefix_match_rtol: 0.25

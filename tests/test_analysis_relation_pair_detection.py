@@ -218,7 +218,7 @@ def test_run_end_to_end_on_synthetic_runs(tmp_path, monkeypatch):
          "train_parents": "data/vrdu/line/train.json", "test_parents": "data/vrdu/line/test.json",
          "models": [{"label": m, "train_run_id": f"{m}-train", "test_run_id": f"{m}-test", "layer": 5, "task": "relation_pair_detection"}
                     for m in ("m1", "m2")],
-         "error_types": ["intra_document", "cross_item"], "drop_field_free_mismatch": False, "comparisons": [],
+         "error_types": ["intra_document", "cross_item"], "drop_field_free_mismatch": False, "comparisons": [], "answers": [],
          "judges": [{"label": "clef", "judge": "clef", "run_id": "clef-run"}],
          "prefix_match_rtol": 1e-6, "ci_level": 0.9, "run_controls": True, "n_train_label_shuffles": 3,
          "train_label_shuffle_auroc_tolerance": 0.5, "max_docs": None,
@@ -292,6 +292,8 @@ def test_run_intra_only_with_two_prompt_variants_and_dropped_mismatches(tmp_path
         write_run(runs, f"full-{split}", rp.build_items(LINE, p, 0, repo), data_root="data", split=split, dataset_config=dataset_config)
         write_run(runs, f"vals-{split}", rp.build_values_items(LINE, p, 0, repo), data_root="data", split=split,
                   dataset_config=dataset_config, task="relation_pair_values")
+    write_answer_run(runs, "ans", rp.build_values_items(LINE, p, 0, repo), "values", dataset_config)
+    write_answer_run(runs, "ans-swapped", rp.build_values_items(LINE, p, 0, repo), "values", dataset_config, swap=True)
 
     monkeypatch.setattr(ap, "REPO_ROOT", repo)
     monkeypatch.setattr(ap, "FIGURES_DIR", tmp_path / "figures")
@@ -300,10 +302,11 @@ def test_run_intra_only_with_two_prompt_variants_and_dropped_mismatches(tmp_path
          "train_parents": "data/vrdu/line/train.json", "test_parents": "data/vrdu/line/test.json",
          "models": [{"label": "full", "train_run_id": "full-train", "test_run_id": "full-test", "layer": 5, "task": "relation_pair_detection"},
                     {"label": "vals", "train_run_id": "vals-train", "test_run_id": "vals-test", "layer": 5, "task": "relation_pair_values"}],
-         "judges": [], "error_types": ["intra_document"], "drop_field_free_mismatch": True, "comparisons": [["vals", "full"]],
+         "judges": [], "error_types": ["intra_document"], "drop_field_free_mismatch": True,
+         "comparisons": [["vals", "full"], ["ans", "vals"]], "answers": [{"label": "ans", "run_id": "ans", "prompt": "values"}],
          "prefix_match_rtol": 1e-6, "ci_level": 0.9, "run_controls": True, "n_train_label_shuffles": 3,
          "train_label_shuffle_auroc_tolerance": 0.5, "max_docs": None,
-         "report": {"n_boot": 20, "methods": {"full": "full", "vals": "values"}, "error_type_names": {"intra_document": "Intra-document"},
+         "report": {"n_boot": 20, "methods": {"full": "full", "vals": "values", "ans": "answers"}, "error_type_names": {"intra_document": "Intra-document"},
                     "font": "DejaVu Serif", "white_frac": 0.35, "mesh_pts": 21, "alpha_floor": 0.15, "band_alpha": 0.35, "alpha_levels": 4,
                     "shuffled_auroc_tolerance": 0.5, "figsize": [3.0, 3.0]}}
     m = ap.run({"id": "v1", "seed": 0, "params": p}, runs)
@@ -319,6 +322,36 @@ def test_run_intra_only_with_two_prompt_variants_and_dropped_mismatches(tmp_path
     ev = np.load(runs / "v1" / "artifacts" / "full_test_predictions.npz")
     sel = {fr["subset_id"][i] for i in np.flatnonzero(intra & (free == fr["y"]))}
     assert set(ev["subset_id"].tolist()) <= sel   # intra-document, no mismatch
+    # the answer run is scored on the same pairs (P(true) 0.8 / 0.3 -> AUROC 1), with its format statistics
+    assert m["ans_test_auroc"] == 1.0 and m["ans_n"] == m["vals_n"] and m["ans_mean_cand_mass"] == 0.9
+    assert m["n_common_test_pairs"] == m["n_selected_test_pairs"] and m["ans_n_dropped_pairs"] == 0
+    assert m["ans_minus_vals_test_auroc"] == 0.0
     # without the drop, the mismatches are kept (as invalid pairs)
     m2 = ap.run({"id": "v2", "seed": 0, "params": {**p, "drop_field_free_mismatch": False}}, runs)
     assert m2["n_selected_test_pairs"] == int(intra.sum())
+    # an answer run whose pair orientation differs from the probes' is refused, and so is a wrong prompt
+    with pytest.raises(AssertionError, match="field_a"):
+        ap.run({"id": "v3", "seed": 0, "params": {**p, "answers": [{"label": "ans", "run_id": "ans-swapped", "prompt": "values"}]}}, runs)
+    with pytest.raises(AssertionError, match="prompt"):
+        ap.run({"id": "v4", "seed": 0, "params": {**p, "answers": [{"label": "ans", "run_id": "ans", "prompt": "full"}]}}, runs)
+
+
+def write_answer_run(runs_root: Path, run_id: str, items: list[dict], prompt: str, dataset_config: str, swap: bool = False) -> None:
+    """A synthetic ``relation_pair_answer`` run on the test split: P(true) 0.8 on valid pairs, 0.3 on invalid."""
+    d = runs_root / run_id
+    (d / "artifacts").mkdir(parents=True)
+    sp = [(it, s) for it in items for s in it["spans"]]
+    cols = {k: np.asarray([s[k] for _, s in sp]) for k in rp.PAIR_META_KEYS}
+    if swap:
+        cols["field_a"][0], cols["field_b"][0] = cols["field_b"][0], cols["field_a"][0]
+    p = np.array([0.8 if s["label_valid"] else 0.3 for _, s in sp])
+    lt = np.log(p / (1 - p))
+    np.savez_compressed(d / "artifacts" / "pair_answers.npz", **cols, doc_ids=np.asarray([it["document_id"] for it, _ in sp]),
+                        logit_true=lt, logit_false=np.zeros_like(lt), p_true=1 / (1 + np.exp(-lt)))
+    (d / "run.json").write_text(json.dumps({"status": "success", "task": "relation_pair_answer"}))
+    (d / "metrics.json").write_text(json.dumps({"n_spans": len(sp), "mean_cand_mass": 0.9, "min_cand_mass": 0.5,
+                                                "frac_top_token_is_candidate": 1.0, "frac_answer_true": 0.5,
+                                                "n_free_slots": 0, "n_free_slots_in_format": 0, "n_free_slots_agree": 0}))
+    (d / "config.snapshot.yaml").write_text(yaml.safe_dump({"seed": 0, "params": {
+        "data_root": "data", "dataset_config": dataset_config, "split": "test", "subsets_path": "vrdu/line/{split}_subsets.json",
+        "prompt": prompt}}))
