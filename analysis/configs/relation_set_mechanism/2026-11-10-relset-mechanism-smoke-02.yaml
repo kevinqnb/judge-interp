@@ -1,0 +1,24 @@
+id: 2026-11-10-relset-mechanism-smoke-02
+project: judge-interp
+description: >-
+  SMOKE (plumbing only, not a result): first 20 documents, 20 resamples. Extends 2026-11-10-relset-mechanism-smoke-02 beyond pairs: per subset size (2, 3, 4) the row AUROCs from the sum, lowest and highest member contribution and each rank's member alone, roles, additivity over the number of corrupted members, and coarser corrupted-member groups (number corrupted, first, last) that reach the coverage threshold at size 3 and 4.
+seed: 0
+params:
+  source_run_id: 2026-11-10-relset-intra-document-01
+  methods: [qwen7b_l24, llama8b_l28]
+  error_types: [intra_document]
+  # a field set (A, B) or field (C) is used only with at least this many rows of each class
+  min_rows_per_class: 2
+  per_member: true
+  # the subset sizes analysed per size in part C (all must occur)
+  sizes: [2, 3, 4]
+  # the cached probe must reproduce the saved test probabilities to within this (float64 sum of the same activations)
+  reproduce_tol: 1.0e-4
+  auroc_n_boot: 20
+  ci_level: 0.95
+  # restrict each LM test split to its first N documents (null = all)
+  max_docs: 20
+  # -- experiments/submit.sh --analysis resources (CPU only; one model's test activations at a time) --
+  omp: 8
+  thread_cap: 4
+  walltime: "02:00:00"
