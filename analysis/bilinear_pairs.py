@@ -36,7 +36,7 @@ def _nll(z: np.ndarray, t: np.ndarray) -> tuple[float, np.ndarray]:
 
 
 def _lbfgs(fun, x0: np.ndarray, max_iter: int, tol: float, what: str) -> np.ndarray:
-    res = minimize(fun, x0, jac=True, method="L-BFGS-B", options={"maxiter": max_iter, "gtol": tol, "ftol": 0.0})
+    res = minimize(fun, x0, jac=True, method="L-BFGS-B", options={"maxiter": max_iter, "maxfun": 2 * max_iter, "gtol": tol, "ftol": 0.0})   # maxfun is scipy's own cap (default 15000): tie it to max_iter
     assert res.success, f"{what}: L-BFGS did not converge ({res.message}, {res.nit} iterations)"
     return res.x
 
