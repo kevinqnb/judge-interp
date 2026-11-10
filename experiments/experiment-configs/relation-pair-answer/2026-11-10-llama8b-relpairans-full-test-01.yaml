@@ -1,0 +1,39 @@
+id: 2026-11-10-llama8b-relpairans-full-test-01
+project: judge-interp
+task: relation_pair_answer
+description: >-
+  Behavioural check for the pair probes: meta-llama/Llama-3.1-8B-Instruct's own true / false answer for every pair, in exactly the prompts of 2026-11-09-llama8b-relpair-line-test-01 (relation_pair_detection) (full prompt: same rows, pair order, orientation, instructions and record), by constrained greedy decoding in the answer format the instructions ask for (the model's own previous answers are fed back, never the labels); P(true) = two-way softmax of the true / false logits at each slot. Intra-document cells only. Test split, every intra-document row (1500 prompts). Predicted: n_prompts = 1500, n_spans = 11308, n_spans_corrupted_parent = 5654 (3619 valid).
+seed: 0
+params:
+  data_root: data
+  model: meta-llama/Llama-3.1-8B-Instruct
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  split: test
+  # the size-2 rows of this file label the pairs (relative to data_root)
+  subsets_path: vrdu/line/{split}_subsets.json
+  dtype: bfloat16
+  device: cuda
+  context_token_limit: 28000
+  error_types: [intra_document]
+  # pairs (an invalid row + its clean twin) per cell; null = every pair
+  rows_per_stratum:
+    intra_document:k3: null
+    intra_document:k2: null
+    intra_document:k1: null
+  # full | values: the prompt of relation_pair_detection | relation_pair_values
+  prompt: full
+  # rows whose every slot is compared with an uncached forward of prompt + answers so far: max |dP(true)| (bf16 noise)
+  decode_check_n: 8
+  decode_check_atol: 0.05
+  # rows rescored, identical logits required
+  determinism_check_n: 2
+  # rows also decoded freely (greedy) and saved; 10 full-format answer lines are ~120 tokens
+  n_free_generations: 20
+  free_generation_max_new_tokens: 200
+
+  # -- experiments/submit.sh resources (as the pair collection runs) --
+  gpu_type: L40S
+  gpu_memory: 48G
+  gpu_c: 8.9
+  omp: 8
+  walltime: "01:30:00"

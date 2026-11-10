@@ -1,0 +1,39 @@
+id: 2026-11-10-qwen7b-relpairans-values-tiny-01
+project: judge-interp
+task: relation_pair_answer
+description: >-
+  Behavioural check for the pair probes: Qwen/Qwen2.5-7B-Instruct's own true / false answer for every pair, in exactly the prompts of 2026-11-10-qwen7b-relpairval-line-test-01 (relation_pair_values) (values prompt: same rows, pair order, orientation, instructions and record), by constrained greedy decoding in the answer format the instructions ask for (the model's own previous answers are fed back, never the labels); P(true) = two-way softmax of the true / false logits at each slot. Intra-document cells only. Tiny end-to-end gate: test split, 1 pair id per intra-document cell (seeded), 6 prompts (3 corrupted rows + their clean twins). Predicted: n_prompts = 6, n_spans = 60, n_spans_corrupted_parent = 30 (18 valid); every row decode-checked and 2 rescored identically; free generations saved for all 6 rows, agreeing with the constrained answers on every slot in the format.
+seed: 0
+params:
+  data_root: data
+  model: Qwen/Qwen2.5-7B-Instruct
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  split: test
+  # the size-2 rows of this file label the pairs (relative to data_root)
+  subsets_path: vrdu/line/{split}_subsets.json
+  dtype: bfloat16
+  device: cuda
+  context_token_limit: 28000
+  error_types: [intra_document]
+  # pairs (an invalid row + its clean twin) per cell; null = every pair
+  rows_per_stratum:
+    intra_document:k3: 1
+    intra_document:k2: 1
+    intra_document:k1: 1
+  # full | values: the prompt of relation_pair_detection | relation_pair_values
+  prompt: values
+  # rows whose every slot is compared with an uncached forward of prompt + answers so far: max |dP(true)| (bf16 noise)
+  decode_check_n: 6
+  decode_check_atol: 0.05
+  # rows rescored, identical logits required
+  determinism_check_n: 2
+  # rows also decoded freely (greedy) and saved; 10 full-format answer lines are ~120 tokens
+  n_free_generations: 6
+  free_generation_max_new_tokens: 200
+
+  # -- experiments/submit.sh resources (as the pair collection runs) --
+  gpu_type: L40S
+  gpu_memory: 48G
+  gpu_c: 8.9
+  omp: 8
+  walltime: "00:30:00"
