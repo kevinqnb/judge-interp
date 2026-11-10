@@ -4,6 +4,7 @@
       "Edit(src/judge_interp/representationlm.py)",
       "Edit(src/judge_interp/row_detection.py)",
       "Edit(src/judge_interp/relation_pair_detection.py)",
+      "Edit(src/judge_interp/relation_pair_answer.py)",
       "Edit(analysis/relation_pair_detection.py)",
       "Edit(src/judge_interp/clef.py)",
       "Edit(experiments/run_experiment.py)",

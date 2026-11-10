@@ -1,0 +1,32 @@
+id: relation_pair_answer_tiny_e2e
+project: judge-interp
+task: relation_pair_answer
+description: >-
+  Tiny end-to-end fixture for experiments/run_experiment.py's relation_pair_answer task: Qwen2.5-0.5B-Instruct on
+  CPU over tests/fixtures/relation_pair_detection_mini, intra-document rows only, values prompt. Plumbing only.
+  Expected: n_prompts = 4, n_spans = 32 pairs, n_spans_corrupted_parent = 16 (10 valid); every row decode-checked
+  against an uncached forward and rescored identically; 2 free generations, agreeing with the constrained answers
+  on every slot in the format.
+seed: 0
+params:
+  data_root: tests/fixtures/relation_pair_detection_mini
+  model: Qwen/Qwen2.5-0.5B-Instruct
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  split: train
+  subsets_path: vrdu/line/{split}_subsets.json
+  dtype: float32
+  device: cpu
+  context_token_limit: null
+  error_types: [intra_document]
+  rows_per_stratum:
+    intra_document:k1: null
+  # full | values: the prompt of relation_pair_detection | relation_pair_values
+  prompt: values
+  # rows whose every slot is compared with an uncached forward of prompt + answers so far (max |dP(true)|)
+  decode_check_n: 4
+  decode_check_atol: 0.0001
+  # rows rescored, identical logits required
+  determinism_check_n: 2
+  # rows also decoded freely (greedy) and saved
+  n_free_generations: 2
+  free_generation_max_new_tokens: 40
