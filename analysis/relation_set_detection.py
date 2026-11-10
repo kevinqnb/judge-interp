@@ -20,6 +20,12 @@ Row selection (``params.selection``, required; applied to the train and the test
 
   ``corrupted_parents_intra_document``  the same, for the parents with error type ``intra_document`` only (train and test; balanced per field set).
 
+Bilinear pair probe (``params.bilinear``, null = off; ``analysis/bilinear_pairs.py``): per model, an asymmetric low-rank
+``x^T U V^T y`` trained on the balanced size-2 train rows, scored on subsets by the product / minimum of their pair
+probabilities (raw and Platt-recalibrated: four more methods ``<label>_bil_*``, listed in ``params.report.methods``).
+All methods are also scored on the size-2 rows alone (``<label>_pairs_*``, ``pairs_calibration_*``), and the model's
+sensitivity to the member order is reported (``swap_*``).
+
 Methods: a probe per ``params.models`` entry, a Clef / Jev ``subsets`` run per ``params.judges`` entry (nothing
 trained). Metric keys and figure directories are prefixed with the method's ``label``.
 
@@ -83,6 +89,7 @@ CORRUPTED_PARENTS = "corrupted_parents"
 INTRA_DOCUMENT = "corrupted_parents_intra_document"   # corrupted_parents restricted to the rows of intra-document parents
 SELECTIONS = (None, CORRUPTED_PARENTS, INTRA_DOCUMENT)   # the values of ``params.selection``
 JUDGE_TASKS = ("conditional", "oneshot")
+BIL_SUFFIXES = ("bil_prod", "bil_min", "bil_prod_platt", "bil_min_platt")   # the bilinear methods of a model, after its label
 # Per-row columns of a subsets frame (besides the python lists ``members``, ``rows``).
 SUBSET_COLS = ("subset_id", "parent_id", "pair_id", "doc", "cell", "error_type", "parent_valid", "size", "parent_size", "fields",
                "n_corrupted", "y", "kind")
@@ -660,6 +667,92 @@ def run_lm(label: str, layer: int, p: dict, seed: int, tr: dict, rows_tr: list[n
     return metrics, probs
 
 
+def run_bilinear(label: str, p: dict, seed: int, tr: dict, te: dict, sub_tr: dict, idx_tr: np.ndarray, rows_tr: list[np.ndarray],
+                 pair_pos: np.ndarray, rows_ev: list[np.ndarray], ev: dict, art_dir: Path) -> tuple[dict, dict[str, np.ndarray]]:
+    """One model's bilinear pair probe (``analysis/bilinear_pairs.py``), scored on the common rows as four methods
+    (``BIL_SUFFIXES``): subsets by the product / minimum of their pair probabilities, raw and Platt-recalibrated.
+    Writes ``<label>_bil_model.npz`` and ``<label>_bil_test_predictions.npz`` to ``art_dir``.
+
+    Args:
+        label: the model's label.
+        p: the config's ``params`` (``bilinear``, ``lr_*``, controls).
+        seed: seeds the folds, the shuffles.
+        tr, te: the model's centred train / test splits.
+        sub_tr: the (selected) train frame; idx_tr, rows_tr: the positions in it of the rows the model scored and their member spans.
+        pair_pos: positions in ``sub_tr`` of the balanced size-2 train rows (the training pairs).
+        rows_ev: member spans in ``te`` of each common test row; ev: the common test rows.
+        art_dir: directory of the run's artifacts.
+
+    Returns:
+        ``(metrics, probs)``: metrics (unprefixed) and ``P(valid)`` per row of ``ev`` for each of ``BIL_SUFFIXES``.
+
+    Raises:
+        AssertionError: no training pair, size-2 rows whose aggregators differ from the pair probability, no size-2
+            test row or one class among them, the train-label shuffle AUROC not ~0.5, or a same-seed refit that differs.
+    """
+    bp, cfg = sibling("bilinear_pairs"), p["bilinear"]
+    where = {int(i): n for n, i in enumerate(idx_tr.tolist())}
+    jp = np.array([where[i] for i in pair_pos.tolist() if i in where], dtype=np.int64)
+    assert len(jp), f"{label}: no training pair among the rows the model scored"
+    assert all(len(rows_tr[j]) == 2 for j in jp)
+    first, second = np.array([rows_tr[j][0] for j in jp]), np.array([rows_tr[j][1] for j in jp])
+    t, docs = sub_tr["y"][idx_tr[jp]], sub_tr["doc"][idx_tr[jp]]
+    assert t.any() and (~t).any(), f"{label}: one class among the training pairs"
+    fit = bp.train(tr["X"], first, second, t, docs, rows_tr, sub_tr["y"][idx_tr], sub_tr["doc"][idx_tr], cfg, seed)
+    model = fit["model"]
+    x, y = tr["X"][first], tr["X"][second]
+    m: dict[str, float] = {"bilinear_rank": fit["rank"], "bilinear_l2": fit["l2"], "bilinear_pca_dim": cfg["pca_dim"],
+                           "bilinear_n_pairs_train": int(len(t)), "bilinear_n_pairs_train_valid": int(t.sum()),
+                           "bilinear_pair_train_auroc": float(roc_auc_score(t, model.logit(x, y))),
+                           "bilinear_cv_best_log_loss": min(fit["grid"].values())}
+    m.update({f"bilinear_cv_log_loss_r{r}_l2_{l2:g}": v for (r, l2), v in fit["grid"].items()})
+    np.savez_compressed(art_dir / f"{label}_bil_model.npz", U=model.U, V=model.V, b=np.float64(model.b), mean=model.mean, comps=model.comps,
+                        scale=np.float64(model.scale), rank=fit["rank"], l2=fit["l2"], n_pairs_train=len(t), seed=seed)
+
+    sc = bp.subset_scores(model, te["X"], rows_ev)
+    probs = {"bil_prod": bp.prob_prod(sc), "bil_min": bp.prob_min(sc),
+             "bil_prod_platt": fit["platt"]["prod"].predict_proba(sc["log_prod"][:, None])[:, 1],
+             "bil_min_platt": fit["platt"]["min"].predict_proba(sc["min_logit"][:, None])[:, 1]}
+    probs = {k: v.astype(np.float64) for k, v in probs.items()}
+    pair = ev["size"] == 2
+    assert pair.any(), f"{label}: no size-2 row among the common test rows"
+    y2 = ev["y"][pair]
+    assert y2.any() and (~y2).any(), f"{label}: one class among the size-2 test rows"
+    z2 = sc["pair_logit"][sc["starts"][pair]]   # a size-2 subset has exactly one pair, at its start
+    p2 = 1.0 / (1.0 + np.exp(-z2))
+    assert np.allclose(probs["bil_prod"][pair], p2) and np.allclose(probs["bil_min"][pair], p2), "size 2: product / min differ from the pair probability"
+    # swap diagnostic: every pair fed as (later member, earlier member). Asymmetric by design; this is how much it matters.
+    sw = bp.subset_scores(model, te["X"], rows_ev, swap=True)
+    z2s = sw["pair_logit"][sw["starts"][pair]]
+    m.update({"pair_auroc": float(roc_auc_score(y2, z2)), "swap_pair_auroc": float(roc_auc_score(y2, z2s)),
+              "swap_pair_mean_abs_logit_gap": float(np.abs(z2 - z2s).mean()), "swap_pair_logit_corr": float(np.corrcoef(z2, z2s)[0, 1]),
+              "swap_prod_auroc": float(roc_auc_score(ev["y"], sw["log_prod"])), "swap_min_auroc": float(roc_auc_score(ev["y"], sw["min_logit"])),
+              "unswapped_prod_auroc": float(roc_auc_score(ev["y"], sc["log_prod"])), "unswapped_min_auroc": float(roc_auc_score(ev["y"], sc["min_logit"]))})
+    if p["run_controls"]:
+        opt = dict(max_iter=cfg["max_iter"], tol=cfg["tol"])
+        shuf = []
+        for i in range(p["n_train_label_shuffles"]):
+            ms = bp.fit_bilinear(x, y, np.random.default_rng(seed + 1 + i).permutation(t), fit["rank"], fit["l2"], fit["pca"], **opt)
+            sc_s = bp.subset_scores(ms, te["X"], [r for r, k in zip(rows_ev, pair) if k])
+            shuf.append(roc_auc_score(y2, sc_s["pair_logit"]))
+        m["control_train_label_shuffle_pair_auroc"], m["control_train_label_shuffle_pair_auroc_std"] = float(np.mean(shuf)), float(np.std(shuf))
+        assert abs(np.mean(shuf) - 0.5) <= p["train_label_shuffle_auroc_tolerance"], (
+            f"{label}: mean pair AUROC of bilinear probes trained on shuffled labels {np.mean(shuf):.4f} is not ~0.5 -- something leaks")
+        again = bp.fit_bilinear(x, y, t, fit["rank"], fit["l2"], fit["pca"], **opt)
+        assert np.array_equal(again.logit(x, y), model.logit(x, y)), f"{label}: same-seed bilinear refit gave different logits"
+        m["control_seed_determinism"] = 1.0
+        # ablation direction: rank 1; and no interaction at all (logistic regression on the concatenated pair, additive in x and y)
+        r1 = bp.fit_bilinear(x, y, t, 1, fit["l2"], fit["pca"], **opt)
+        z_r1 = r1.logit(te["X"][[r[0] for r, k in zip(rows_ev, pair) if k]], te["X"][[r[1] for r, k in zip(rows_ev, pair) if k]])
+        m["ablation_rank1_pair_auroc"] = float(roc_auc_score(y2, z_r1))
+        add = er.fit_logreg(np.concatenate([x, y], axis=1), t, p, seed)
+        xe = np.concatenate([te["X"][[r[0] for r, k in zip(rows_ev, pair) if k]], te["X"][[r[1] for r, k in zip(rows_ev, pair) if k]]], axis=1)
+        m["control_additive_pair_auroc"] = float(roc_auc_score(y2, add.predict_proba(xe)[:, 1]))
+    np.savez_compressed(art_dir / f"{label}_bil_test_predictions.npz", subset_id=ev["subset_id"], label_valid=ev["y"], swap_pair_logit_size2=z2s,
+                        pair_logit_size2=z2, **{f"prob_valid_{k}": v for k, v in probs.items()})
+    return m, probs
+
+
 # ----------------------------------------------------------------------------- report
 def report(ev: dict, probs_by_method: dict[str, np.ndarray], metrics: dict, p: dict, seed: int, fig_dir: Path, out: Path) -> dict:
     """The calibration report on the common rows, then (``selection: null``) the control report on ``control_mask`` of them.
@@ -690,6 +783,10 @@ def report(ev: dict, probs_by_method: dict[str, np.ndarray], metrics: dict, p: d
                CORRUPTED_PARENTS: "Evaluation: common test subset rows of corrupted parents, balanced valid / invalid per error type and field set.",
                INTRA_DOCUMENT: "Evaluation: common test subset rows of intra-document corrupted parents, balanced valid / invalid per field set."}[selection]
     m = cr.write_report(evset, rep_cfg, ets, p["ci_level"], seed, fig_dir, out, "calibration", caption)
+    if p["bilinear"] is not None:   # every method on the size-2 rows alone (the pairs the bilinear model is trained on)
+        pairs = cr.subset_evset(evset, ev["size"] == 2)
+        cr.assert_matches_existing(pairs, metrics, "pairs_test")
+        m.update(cr.write_report(pairs, rep_cfg, ets, p["ci_level"], seed, fig_dir, out, "pairs_calibration", "Evaluation: the size-2 rows of the above only."))
     if selection is not None:
         m[f"control_report_skipped_{selection}"] = 1
         return m
@@ -740,6 +837,13 @@ def run(cfg: dict, runs_root: Path) -> dict:
         counts_tr.update(balance_tr)
         sub_tr = cut(sub_tr, pos_tr, link_twins=False)
 
+    pair_pos, counts_pairs = None, {}   # the bilinear model's training pairs: the size-2 train rows, balanced per (error type, field pair)
+    if p["bilinear"] is not None:
+        size2 = np.flatnonzero(sub_tr["size"] == 2)
+        pair_pos, bal = balance_cells(sub_tr, size2, seed)
+        counts_pairs = {f"train_pairs_{k}": v for k, v in bal.items()}
+        assert selection is None or len(pair_pos) == len(size2), "the corrupted-parents train rows are balanced per cell already: no size-2 row may be dropped"
+
     lms: dict[str, dict] = {}
     for spec in p["models"]:
         layer = spec["layer"]
@@ -777,6 +881,7 @@ def run(cfg: dict, runs_root: Path) -> dict:
     metrics: dict[str, float] = {"n_test_subsets_file": len(sub_te["subset_id"]), "n_common_test_rows": len(common),
                                  "n_selected_train_rows": n_selected_train, "n_selected_test_rows": n_selected_test}
     metrics.update({f"train_{k}": v for k, v in counts_tr.items()})
+    metrics.update(counts_pairs)
     metrics.update({f"test_{k}": v for k, v in counts_te.items()})
     for label, i in scored.items():
         metrics[f"{label}_n_test_rows"], metrics[f"{label}_n_dropped_rows"] = len(i), len(i) - len(common)
@@ -793,6 +898,15 @@ def run(cfg: dict, runs_root: Path) -> dict:
         probe_times[label] = m_metrics.pop("probe_train_time")
         for k_, v in m_metrics.items():
             metrics[f"{label}_{k_}"] = v
+    if p["bilinear"] is not None:
+        for spec in p["models"]:
+            label, m = spec["label"], lms[spec["label"]]
+            rows_ev = [m["rows_te"][i] for i in evaluated]
+            b_metrics, b_probs = run_bilinear(label, p, seed, m["tr"], m["te"], sub_tr, m["idx_tr"], m["rows_tr"], pair_pos, rows_ev, ev, art_dir)
+            metrics.update({f"{label}_{k_}": v for k_, v in b_metrics.items()})
+            for sfx, probs in b_probs.items():
+                probs_by_method[f"{label}_{sfx}"] = probs
+                metrics.update({f"{label}_{sfx}_{k_}": v for k_, v in score_method(f"{label}_{sfx}", ev, probs, p, seed).items()})
     er.write_probe_train_times(cfg["id"], probe_times)
     for spec in p["judges"]:
         label, j = spec["label"], judges[spec["label"]]
@@ -802,6 +916,13 @@ def run(cfg: dict, runs_root: Path) -> dict:
         probs_by_method[label] = probs.astype(np.float64)
         for k_, v in {**score_method(label, ev, probs, p, seed), "n_excluded_overlong": j["n_excluded"], **j["extra"]}.items():
             metrics[f"{label}_{k_}"] = v
+    if p["bilinear"] is not None:   # every method on the size-2 rows alone
+        pair = ev["size"] == 2
+        assert pair.any(), "no size-2 row among the common test rows"
+        ev_pairs = cut(ev, np.flatnonzero(pair), link_twins=selection is None)
+        for label, probs in probs_by_method.items():
+            metrics.update({f"{label}_pairs_{k_}": v for k_, v in score_method(label, ev_pairs, probs[pair], p, seed).items()})
+        metrics.update({f"pairs_{k_}": v for k_, v in structure_baseline(sub_tr, ev_pairs, p, seed, selection is not None).items()})
     metrics.update(report(ev, probs_by_method, metrics, p, seed, fig_dir, out))
     metrics_text = json.dumps(metrics, indent=2) + "\n"
     (out / "metrics.json").write_text(metrics_text)
