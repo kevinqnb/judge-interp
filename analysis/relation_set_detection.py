@@ -18,6 +18,8 @@ Row selection (``params.selection``, required; applied to the train and the test
                       it stays exactly balanced. Without clean-parent rows there is no twin: the twin diagnostics and
                       the control report are skipped.
 
+  ``corrupted_parents_intra_document``  the same, for the parents with error type ``intra_document`` only (train and test; balanced per field set).
+
 Methods: a probe per ``params.models`` entry, a Clef / Jev ``subsets`` run per ``params.judges`` entry (nothing
 trained). Metric keys and figure directories are prefixed with the method's ``label``.
 
@@ -78,7 +80,8 @@ ROW_KINDS = ("invalid", "clean_parent", "corrupted_member", "visible", "hidden")
 CONTEXT_KINDS = ("corrupted_member", "visible", "hidden")   # valid rows of an invalid parent
 JUDGES = ("clef", "jev")
 CORRUPTED_PARENTS = "corrupted_parents"
-SELECTIONS = (None, CORRUPTED_PARENTS)   # the values of ``params.selection``
+INTRA_DOCUMENT = "corrupted_parents_intra_document"   # corrupted_parents restricted to the rows of intra-document parents
+SELECTIONS = (None, CORRUPTED_PARENTS, INTRA_DOCUMENT)   # the values of ``params.selection``
 JUDGE_TASKS = ("conditional", "oneshot")
 # Per-row columns of a subsets frame (besides the python lists ``members``, ``rows``).
 SUBSET_COLS = ("subset_id", "parent_id", "pair_id", "doc", "cell", "error_type", "parent_valid", "size", "parent_size", "fields",
@@ -205,21 +208,28 @@ def select_rows(sub: dict, selection: str | None) -> tuple[np.ndarray, dict]:
     Args:
         sub: a frame (``load_subsets``).
         selection: ``params.selection``; None keeps every row, ``corrupted_parents`` keeps the rows of corrupted parents
-            (``balance_cells`` then subsamples them).
+            (``balance_cells`` then subsamples them), ``corrupted_parents_intra_document`` those of the parents with error type
+            ``intra_document`` only.
 
     Returns:
         ``(positions, counts)``: the selected rows' ascending positions in ``sub``; and, for ``corrupted_parents``,
-        ``n_corrupted_parent_rows`` and ``n_clean_parent_rows_dropped`` (empty for None).
+        ``n_corrupted_parent_rows`` and ``n_clean_parent_rows_dropped`` (empty for None), and for ``corrupted_parents_intra_document``
+        ``n_other_error_type_dropped``.
 
     Raises:
         AssertionError: ``selection`` is neither value, or ``corrupted_parents`` selects no row.
     """
-    assert selection in SELECTIONS, f"selection must be null or {CORRUPTED_PARENTS!r}, got {selection!r}"
+    assert selection in SELECTIONS, f"selection must be null or {CORRUPTED_PARENTS!r} or {INTRA_DOCUMENT!r}, got {selection!r}"
     if selection is None:
         return np.arange(len(sub["y"])), {}
-    pos = np.flatnonzero(~sub["parent_valid"])
-    assert len(pos), "no row of a corrupted parent"
-    return pos, {"n_corrupted_parent_rows": int(len(pos)), "n_clean_parent_rows_dropped": int(sub["parent_valid"].sum())}
+    keep = ~sub["parent_valid"]
+    counts_extra = {}
+    if selection == INTRA_DOCUMENT:   # error_type is the parent's (the cell's prefix), also for a row that shows no corrupted field
+        other = keep & (sub["error_type"] != "intra_document")
+        keep, counts_extra = keep & ~other, {"n_other_error_type_dropped": int(other.sum())}
+    pos = np.flatnonzero(keep)
+    assert len(pos), "no row of a corrupted parent" + (" with error type intra_document" if selection == INTRA_DOCUMENT else "")
+    return pos, {"n_corrupted_parent_rows": int(len(pos)), "n_clean_parent_rows_dropped": int(sub["parent_valid"].sum()), **counts_extra}
 
 
 def balance_cells(sub: dict, rows: np.ndarray, seed: int) -> tuple[np.ndarray, dict]:
@@ -623,6 +633,12 @@ def run_lm(label: str, layer: int, p: dict, seed: int, tr: dict, rows_tr: list[n
     probs = clf.predict_proba(f_te)[:, 1]
     metrics["train_auroc"] = float(roc_auc_score(y_tr, clf.predict_proba(f_tr)[:, 1]))
     metrics.update(score_method(label, ev, probs, p, seed))
+    # the probe itself, for later analysis: logit = f . coef + intercept on the centred sum features (positive class = valid)
+    coef, intercept = clf.coef_[0].astype(np.float64), float(clf.intercept_[0])
+    assert coef.shape == (f_tr.shape[1],) and clf.coef_.shape[0] == 1
+    assert np.allclose(1.0 / (1.0 + np.exp(-(f_te.astype(np.float64) @ coef + intercept))), probs, atol=1e-5), f"{label}: cached weights do not reproduce the probe's test probabilities"
+    np.savez_compressed(art_dir / f"{label}_probe.npz", coef=coef, intercept=np.float64(intercept), layer=layer, n_train=len(y_tr),
+                        lr_C=p["lr_C"], seed=seed)
     abl_probs = {}
     for a in p["ablations"]:
         a_tr, a_te = subset_features(tr["X"], rows_tr, a), subset_features(te["X"], rows_ev, a)
@@ -671,7 +687,8 @@ def report(ev: dict, probs_by_method: dict[str, np.ndarray], metrics: dict, p: d
     cr.save_evset(out / "artifacts" / "calibration_predictions.npz", evset, subset_id=ev["subset_id"], parent_valid=ev["parent_valid"],
                   size=ev["size"], parent_size=ev["parent_size"], pair_id=ev["pair_id"])
     caption = {None: "Evaluation: all common test subset rows.",
-               CORRUPTED_PARENTS: "Evaluation: common test subset rows of corrupted parents, balanced valid / invalid per error type and field set."}[selection]
+               CORRUPTED_PARENTS: "Evaluation: common test subset rows of corrupted parents, balanced valid / invalid per error type and field set.",
+               INTRA_DOCUMENT: "Evaluation: common test subset rows of intra-document corrupted parents, balanced valid / invalid per field set."}[selection]
     m = cr.write_report(evset, rep_cfg, ets, p["ci_level"], seed, fig_dir, out, "calibration", caption)
     if selection is not None:
         m[f"control_report_skipped_{selection}"] = 1

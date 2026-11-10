@@ -497,6 +497,24 @@ def test_select_corrupted_parents_hand_worked(tmp_path):
         rs.select_rows(rs.cut(f, np.flatnonzero(f["parent_valid"])), CP)
 
 
+def test_select_intra_document_keeps_only_the_intra_document_corrupted_parents(tmp_path):
+    f = frame(tmp_path)
+    same, counts = rs.select_rows(f, rs.INTRA_DOCUMENT)   # every fixture parent is intra_document: same rows as corrupted_parents
+    assert same.tolist() == rs.select_rows(f, CP)[0].tolist() and counts["n_other_error_type_dropped"] == 0
+    # relabel p2's parent as cross_item: its 4 rows go, p1's 4 stay, the 8 clean-parent rows are still not selected
+    is_p2 = np.array([s.startswith("d-p2|invalid") for s in f["subset_id"].tolist()])
+    assert int(is_p2.sum()) == 4
+    f["error_type"] = np.where(is_p2, "cross_item", f["error_type"])
+    pos, counts = rs.select_rows(f, rs.INTRA_DOCUMENT)
+    assert len(pos) == 4 and not is_p2[pos].any() and not f["parent_valid"][pos].any()
+    assert counts == {"n_corrupted_parent_rows": 4, "n_clean_parent_rows_dropped": 8, "n_other_error_type_dropped": 4}
+    assert sorted(f["kind"][pos].tolist()) == ["hidden", "invalid", "invalid", "invalid"]   # p1: (CH,DESC) hidden valid; the other three invalid
+    assert rs.select_rows(f, CP)[0].tolist() != pos.tolist()   # corrupted_parents is unchanged by the relabel
+    f["error_type"] = np.full(len(f["y"]), "cross_item")
+    with pytest.raises(AssertionError, match="intra_document"):
+        rs.select_rows(f, rs.INTRA_DOCUMENT)
+
+
 def test_score_method_without_twins_has_no_context_diagnostic(tmp_path):
     f = frame(tmp_path)
     ev = rs.cut(f, rs.select_rows(f, CP)[0], link_twins=False)
