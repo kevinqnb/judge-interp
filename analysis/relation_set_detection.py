@@ -22,7 +22,8 @@ Row selection (``params.selection``, required; applied to the train and the test
 
 Bilinear pair probe (``params.bilinear``, null = off; ``analysis/bilinear_pairs.py``): per model, an asymmetric low-rank
 ``x^T U V^T y`` trained on the balanced size-2 train rows, scored on subsets by the product / minimum of their pair
-probabilities (raw and Platt-recalibrated: four more methods ``<label>_bil_*``, listed in ``params.report.methods``).
+probabilities (raw and Platt-recalibrated: four more methods ``<label>_bil_*``). ``params.report.methods`` lists the methods the
+report shows (any subset of the scored ones; all are scored in ``metrics.json``).
 All methods are also scored on the size-2 rows alone (``<label>_pairs_*``, ``pairs_calibration_*``), and the model's
 sensitivity to the member order is reported (``swap_*``).
 
@@ -771,7 +772,11 @@ def report(ev: dict, probs_by_method: dict[str, np.ndarray], metrics: dict, p: d
         counts; for ``corrupted_parents``, ``control_report_skipped_corrupted_parents`` = 1 (no control report).
     """
     rep_cfg, ets = p["report"], list(p["report"]["error_type_names"])
-    evset = {"y": ev["y"], "docs": ev["doc"], "error_type": ev["error_type"], "probs": probs_by_method}
+    # The report shows exactly ``report.methods``: every one must have been scored (a KeyError otherwise); a scored method
+    # that is not listed keeps its metrics in metrics.json but has no table row, curve or share in the shuffled baseline.
+    not_shown = sorted(set(probs_by_method) - set(rep_cfg["methods"]))
+    print(f"report: scored but not shown: {not_shown}")
+    evset = {"y": ev["y"], "docs": ev["doc"], "error_type": ev["error_type"], "probs": {l: probs_by_method[l] for l in rep_cfg["methods"]}}
     cr.check_evset(evset, list(rep_cfg["methods"]))
     cr.assert_matches_existing(evset, metrics)
     selection = p["selection"]
@@ -783,6 +788,7 @@ def report(ev: dict, probs_by_method: dict[str, np.ndarray], metrics: dict, p: d
                CORRUPTED_PARENTS: "Evaluation: common test subset rows of corrupted parents, balanced valid / invalid per error type and field set.",
                INTRA_DOCUMENT: "Evaluation: common test subset rows of intra-document corrupted parents, balanced valid / invalid per field set."}[selection]
     m = cr.write_report(evset, rep_cfg, ets, p["ci_level"], seed, fig_dir, out, "calibration", caption)
+    m["report_n_scored_methods_not_shown"] = len(not_shown)
     if p["bilinear"] is not None:   # every method on the size-2 rows alone (the pairs the bilinear model is trained on)
         pairs = cr.subset_evset(evset, ev["size"] == 2)
         cr.assert_matches_existing(pairs, metrics, "pairs_test")

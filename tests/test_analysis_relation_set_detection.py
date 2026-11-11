@@ -464,6 +464,16 @@ def test_report_writes_both_reports_and_the_control_drops_only_clean_strict_subs
             assert (fig_dir / name).stat().st_size > 0, name
         assert (out / f"{stem}_table.tex").exists() and (out / f"{stem}_results.csv").exists()
     assert not list(fig_dir.glob("*.png"))                      # calibration figures only
+    assert m["report_n_scored_methods_not_shown"] == 0
+    # a report on a subset of the scored methods: only the listed one gets a row; an unscored method is an error
+    p["report"]["methods"] = {"m2": "two"}
+    m1 = rs.report(ev, probs, metrics, p, 0, fig_dir, out)
+    assert m1["report_n_scored_methods_not_shown"] == 1 and m1["calibration_n_intra_document"] == m["calibration_n_intra_document"]
+    rows = (out / "calibration_results.csv").read_text().splitlines()[1:]
+    assert {r.split(",")[2] for r in rows} == {"two", "shuffled", "shuffled:two"}
+    p["report"]["methods"] = {"m3": "three"}
+    with pytest.raises(KeyError):
+        rs.report(ev, probs, metrics, p, 0, fig_dir, out)
 
 
 # ------------------------------------------------------------------------ corrupted-parents selection
