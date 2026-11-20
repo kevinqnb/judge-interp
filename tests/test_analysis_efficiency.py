@@ -114,10 +114,10 @@ def make_task(root: Path, task: str) -> dict:
 def cfg_params(root: Path, **over) -> dict:
     segs = lambda *keys: [{"key": k, "label": k, "hatch": h} for k, h in keys]
     p = {"methods": {"qwen": "Qwen", "llama": "Llama", "clef": "Clef", "jev": "Jev"}, "tasks": [make_task(root, t) for t in KS],
-         "gpu_name": GPU, "include_cleanup": False, "include_final_write": False, "gpu_memory": "peak_alloc",
-         "figures": {"compute_time": {"ylabel": "Compute time (s)", "divisor": 1, "segments": segs(("train_activations", "////"), ("test_activations", "...."))},
-                     "token_usage": {"ylabel": "Input tokens (millions)", "divisor": 10**6, "segments": segs(("train_activations", "////"), ("test_activations", "...."))},
-                     "memory_usage": {"ylabel": "Memory (GB)", "divisor": GB, "segments": segs(("model", "////"), ("activations", "...."))}},
+         "gpu_name": GPU, "include_cleanup": False, "include_final_write": False, "probe_tokens": "computed", "gpu_memory": "peak_alloc",
+         "figures": {"compute_time": {"ylabel": "Compute time (s)", "divisor": 1, "judge_hatch": "", "segments": segs(("train_activations", "////"), ("test_activations", "...."))},
+                     "token_usage": {"ylabel": "Input tokens (millions)", "divisor": 10**6, "judge_hatch": "", "segments": segs(("train_activations", "////"), ("test_activations", "...."))},
+                     "memory_usage": {"ylabel": "Memory (GB)", "divisor": GB, "judge_hatch": "", "segments": segs(("model", "////"), ("activations", "...."))}},
          "font": "Nimbus Roman", "white_frac": 0.35, "figsize": [3.0, 2.6], "bar_width": 0.7, "edge_color": "0.25", "edge_linewidth": 0.6,
          "hatch_linewidth": 0.6, "legend_ncol": 3, "legend_fontsize": 8, "legend_hatch_face": "0.9"}
     p.update(over)
@@ -130,7 +130,7 @@ def world(tmp_path):
 
 
 def load_all(root: Path, p: dict) -> dict:
-    return ef.aggregate({t["name"]: ef.load_task(t, p["methods"], root, p) for t in p["tasks"]}, p["methods"])
+    return ef.aggregate({t["name"]: ef.load_task(t, p["methods"], root, p) for t in p["tasks"]}, p["methods"], p["probe_tokens"])
 
 
 def test_totals_by_hand(world):
@@ -144,6 +144,10 @@ def test_totals_by_hand(world):
     assert agg["compute_time"]["relation"]["qwen"]["test_activations"] == pytest.approx(70.22)
     tok = agg["token_usage"]["total"]
     assert tok["qwen"] == {"train_activations": 33.0, "test_activations": 77.0}   # computed = tokens // 10
+    full = load_all(world, cfg_params(world, probe_tokens="prompt"))["token_usage"]["total"]
+    assert full["qwen"] == {"train_activations": 330.0, "test_activations": 770.0}   # full prompts: computed + reused
+    with pytest.raises(AssertionError):
+        load_all(world, cfg_params(world, probe_tokens="all"))
     assert tok["clef"] == {"decisions": 440.0} and tok["jev"] == {"decisions": 550.0}
     mem = agg["memory_usage"]["total"]
     assert mem["qwen"] == {"model": 24.0 * GB, "activations": 4.0 * GB}

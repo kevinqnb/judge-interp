@@ -12,8 +12,9 @@ config expects (``lm_task`` + ``judge_params``), so a bar cannot silently cost a
 Per method, summed over the tasks (the per-task split is in ``metrics.json``):
 
 - language models (Qwen, Llama): compute time = the model's passes over the TRAIN and the TEST runs (activation
-  collection); input tokens = the tokens the model COMPUTED on the TRAIN and TEST runs (prompt tokens served from the
-  prefix cache are not computed; they are reported in ``metrics.json`` as ``reused_tokens_*``); memory = the GPU peak of running
+  collection); input tokens = per ``params.probe_tokens``: ``computed`` = the tokens the model COMPUTED (prompt tokens served
+  from the prefix cache are not computed; they are reported in ``metrics.json`` as ``reused_tokens_*``), or ``prompt`` = the
+  full prompt tokens with no cache credit (the judges' counts are uncached); memory = the GPU peak of running
   the model (max over the runs; they ran one after another) plus the activations saved for a probe, train + test (the
   probed layer's float32 ``eff_rep_bytes_layer_<layer>``). Probe training is not counted.
 - Clef: the test run only (compute time, input tokens, GPU peak).
@@ -49,6 +50,7 @@ _cr_spec.loader.exec_module(cr)
 FIGURES_DIR = _here / "figures"
 RTOL = 1e-9   # recomputed sums against the json's: float summation order only
 GPU_MEMORY = ("peak_alloc", "peak_reserved")
+PROBE_TOKENS = ("computed", "prompt")
 FIGURES = ("compute_time", "token_usage", "memory_usage")
 JUDGE_SEGMENT = "decisions"   # a judge's one segment: drawn solid, not in the hatch key
 
@@ -168,9 +170,13 @@ def load_task(t: dict, methods: dict, runs_root: Path, p: dict) -> dict:
 
 
 # ------------------------------------------------------------------------------ aggregation
-def aggregate(tasks: dict[str, dict], methods: dict) -> dict:
+def aggregate(tasks: dict[str, dict], methods: dict, probe_tokens: str) -> dict:
     """``{figure: {task or "total": {method: {segment: value}}}}`` in seconds / tokens / bytes. Every task has exactly the
-    methods ``methods`` (``params.methods``: label -> display name, in colour / legend order). Memory has no entry for a method without GPU memory (Jev)."""
+    methods ``methods`` (``params.methods``: label -> display name, in colour / legend order). ``probe_tokens``
+    (``params.probe_tokens``): the language models' token bars count ``computed`` tokens (prefix-cache-served ones excluded) or
+    the full ``prompt`` tokens (no cache credit, comparable to the judges' uncached counts). Memory has no entry for a method without GPU memory (Jev)."""
+    assert probe_tokens in PROBE_TOKENS, probe_tokens
+    tok_key = {"computed": "computed_tokens", "prompt": "tokens"}[probe_tokens]
     out: dict = {f: {} for f in FIGURES}
     for name, t in tasks.items():
         time, tokens, memory = {}, {}, {}
@@ -178,7 +184,7 @@ def aggregate(tasks: dict[str, dict], methods: dict) -> dict:
             if label in t["lm"]:
                 r = t["lm"][label]
                 time[label] = {"train_activations": r["train"]["seconds"], "test_activations": r["test"]["seconds"]}
-                tokens[label] = {"train_activations": r["train"]["computed_tokens"], "test_activations": r["test"]["computed_tokens"]}
+                tokens[label] = {"train_activations": r["train"][tok_key], "test_activations": r["test"][tok_key]}
                 memory[label] = {"model": max(r["train"]["gpu_bytes"], r["test"]["gpu_bytes"]),
                                  "activations": r["train"]["activation_bytes"] + r["test"]["activation_bytes"]}
             else:
@@ -211,9 +217,10 @@ def method_colors(methods: dict, white_frac: float) -> dict[str, tuple]:
 
 
 def plot_bars(by_method: dict, methods: dict, fig_spec: dict, p: dict, out: Path) -> None:
-    """One stacked bar per method (label-free x axis); a probe's segments are hatched (``fig_spec.segments``), a judge's is solid."""
+    """One stacked bar per method (label-free x axis); a probe's segments are hatched (``fig_spec.segments``), a judge's has ``fig_spec.judge_hatch``."""
     colors = method_colors(methods, p["white_frac"])
     hatch = {s["key"]: s["hatch"] for s in fig_spec["segments"]}
+    hatch[JUDGE_SEGMENT] = fig_spec["judge_hatch"]   # a judge's one segment: "" = solid, or a probe segment's hatch (e.g. its test pattern)
     cr.set_style(p["font"])
     plt.rcParams["hatch.linewidth"] = p["hatch_linewidth"]
     fig, ax = plt.subplots(figsize=tuple(p["figsize"]), constrained_layout=True)
@@ -267,7 +274,7 @@ def run(cfg: dict, runs_root: Path) -> dict:
     assert len(set(names)) == len(names) and names, names
     methods = p["methods"]
     tasks = {t["name"]: load_task(t, methods, runs_root, p) for t in p["tasks"]}
-    agg = aggregate(tasks, methods)
+    agg = aggregate(tasks, methods, p["probe_tokens"])
 
     metrics: dict[str, float] = {}
     for fig_name, per_task in agg.items():

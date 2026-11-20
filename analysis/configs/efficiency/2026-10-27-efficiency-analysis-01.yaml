@@ -41,24 +41,29 @@ params:
   # writing the collected activations to disk after the pass (eff_final_write_seconds)
   include_final_write: false
   # GPU memory of running a model: peak_alloc (tensors in use) | peak_reserved (what the caching allocator held)
+  # language models' token bars: computed (prefix-cache-served tokens excluded) | prompt (full prompts, no cache credit)
+  probe_tokens: computed
   gpu_memory: peak_alloc
   # --- figures: segments are listed bottom to top; a value is divided by `divisor` (time in s, tokens in millions, memory in GB = 1e9 bytes) ---
   figures:
     compute_time:
       ylabel: Compute time (s)
       divisor: 1
+      judge_hatch: ""
       segments:
         - {key: train_activations, label: Train activation collection, hatch: "////"}
         - {key: test_activations, label: Test activation collection, hatch: "...."}
     token_usage:
       ylabel: Input tokens (millions)
       divisor: 1000000
+      judge_hatch: ""
       segments:
         - {key: train_activations, label: Train activation collection, hatch: "////"}
         - {key: test_activations, label: Test activation collection, hatch: "...."}
     memory_usage:
       ylabel: Memory (GB)
       divisor: 1000000000
+      judge_hatch: ""
       segments:
         - {key: model, label: Running the model (GPU), hatch: "////"}
         - {key: activations, label: Saved activations (train + test), hatch: "...."}
