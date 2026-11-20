@@ -44,6 +44,7 @@ from typesafe_sdk import Noul, RetryPolicy, TypeSafeClient
 
 from judge_interp import clef
 from judge_interp import entity_detection as edr
+from judge_interp import packing
 from judge_interp.dataset_spec import DatasetSpec
 from judge_interp.prompts import load_context
 
@@ -57,9 +58,10 @@ _COMMON_PARAMS = (
     "data_root", "model_config", "dataset_config", "context_control", "determinism_check_n", "determinism_atol",
     "known_answer_check",
 )
+# instruction_placement: ``clef.PLACEMENTS`` (the one-shot task has no such option: per_question)
 TASK_PARAMS: dict[str, tuple[str, ...]] = {
-    "jev_entity_row": (*_COMMON_PARAMS, "split", "error_types", "rows_per_stratum", "read_fields"),
-    "jev_relation_conditional": (*_COMMON_PARAMS, "samples_path"),
+    "jev_entity_row": (*_COMMON_PARAMS, "instruction_placement", "split", "error_types", "rows_per_stratum", "read_fields"),
+    "jev_relation_conditional": (*_COMMON_PARAMS, "instruction_placement", "samples_path", *clef.PACK_PARAMS),   # see clef.PACK_PARAMS
     "jev_record_oneshot": (*_COMMON_PARAMS, "samples_path"),
 }
 # Per-request measurements of ``JevScorer.score``.
@@ -98,6 +100,39 @@ Criteria (1) and (2) apply to every value of the record; criterion (3) applies t
 Judge only against `context`. Do not use outside knowledge about the entities involved, and do not guess when the evidence is unclear: unclear evidence fails a criterion."""
 
 
+# instruction_placement "state": the instructions are stated once in the state (key ``instructions``), the question is short.
+_ENTITY_INSTRUCTIONS = """The `extracted_record` of the state is {record_description}. Each question names one field of the record and asks whether its value is a VALID value for that field in this document. The fields that may appear are:
+{types}
+
+A value is valid only if BOTH criteria hold:
+
+{criteria}
+
+Judge only against `context` (the {context_description}). Do not use outside knowledge about the entities involved, and do not guess when the evidence is unclear: unclear evidence fails a criterion. Judge each field on its own, independently of the record's other fields."""
+
+_ENTITY_QUESTION_SHORT = """Is the value of the field `extracted_record.{field}` a VALID value for `{field}` in this document, as `instructions` defines?"""
+
+_CONDITIONAL_INSTRUCTIONS = """{opening}, which together come from {record_description}. Each is a `field: value` pair. The fields that may appear are:
+{types}
+
+A subject is one specific thing that `context` describes with several values together: for example one transaction, one event, one person, or one entry of a list. A subject is often implicit: the document may never name or number it, and it may exist only as a grouping of values, such as the cells of one table row, the lines of one form entry, or the details that a passage of free text gives about one thing. A document may describe many subjects of the same kind, and the same value may be used for more than one of them.
+
+The question is whether the primary entity and all the conditions share a common subject in `context` (the {context_description}). Answer true if, somewhere in `context`, the primary entity and every one of the conditions are used together to describe one and the same subject, each as the field it is listed under. Answer false if no single subject is described by all of them, even though each may be a genuine value of `context`. This is the only criterion.
+
+To decide, it helps to link the primary entity and each condition to the subject (or subjects) it describes in `context`, and then to check whether one subject is common to all of them. Judge only against `context`; do not use outside knowledge about the entities involved."""
+
+_CONDITIONAL_QUESTION_SHORT = """Do `primary_entity` and all of `conditions` share a common subject in `context`, as `instructions` defines?"""
+
+# values_in_question: the entities are part of the question (the state holds the instructions and the context only)
+_CONDITIONAL_QUESTION_VALUES = """Primary entity:
+{primary_text}
+
+Conditions:
+{conditions_text}
+
+Do this primary entity and all these conditions share a common subject in `context`, as `instructions` defines?"""
+
+
 # ----------------------------------------------------------------------
 # State / question construction (model-free)
 
@@ -132,30 +167,63 @@ def conditional_state(context: str, primary: tuple[str, str], conditions: list[t
     return {"context": context, "primary_entity": dict([primary]), "conditions": dict(conditions)}
 
 
-def entity_question(field: str, spec: DatasetSpec) -> Noul:
+def entity_instructions(spec: DatasetSpec) -> str:
+    """The entity task's instructions as stated once in the state (``instruction_placement: state``)."""
+    return _ENTITY_INSTRUCTIONS.format(
+        record_description=spec.record_description, context_description=spec.context_description,
+        types="\n".join(f"- {f}: {spec.field_descriptions[f]}" for f in spec.fields),
+        criteria=edr.build_criteria(spec, edr.QWEN_DESCRIBED),
+    )
+
+
+def conditional_instructions(spec: DatasetSpec, values_in_question: bool) -> str:
+    """The conditional task's instructions as stated once in the state (``instruction_placement: state``).
+
+    ``values_in_question``: whether each question lists its own entities (else they are ``primary_entity`` / ``conditions`` of the state).
+    """
+    spec.require_relation()
+    return _CONDITIONAL_INSTRUCTIONS.format(
+        opening=("Each question lists a primary entity and conditions" if values_in_question
+                 else "The state has a primary entity, `primary_entity`, and conditions, `conditions`"),
+        record_description=spec.record_description, context_description=spec.context_description,
+        types="\n".join(f"- {f}: {spec.field_descriptions[f]}" for f in spec.fields),
+    )
+
+
+def entity_question(field: str, spec: DatasetSpec, placement: str) -> Noul:
     """Build the ``noul`` question asking whether one field's value is valid.
 
     Args:
         field: the field whose value is judged.
         spec: the dataset; supplies the record, context and field descriptions.
+        placement: ``per_question`` (full instructions in the question) or ``state`` (a short question; the
+            instructions are in the state's ``instructions``).
     """
+    clef.check_placement(placement)
+    if placement == "state":
+        assert field in spec.fields, field
+        return Noul(instructions=_ENTITY_QUESTION_SHORT.format(field=field))
     return Noul(instructions=_ENTITY_QUESTION.format(
         record_description=spec.record_description, context_description=spec.context_description,
         field=field, desc=spec.field_descriptions[field], criteria=edr.build_criteria(spec, "as this field is described"),
     ))
 
 
-def conditional_question(primary: str, conditions: list[str], spec: DatasetSpec) -> Noul:
+def conditional_question(primary: str, conditions: list[str], spec: DatasetSpec, placement: str) -> Noul:
     """Build the ``noul`` question asking whether the primary entity is related to all conditions.
 
     Args:
         primary: the primary field.
         conditions: the condition fields: at least one, distinct, none equal to ``primary``.
         spec: the dataset; must support the relation tasks.
+        placement: ``per_question`` or ``state`` (a short question; the instructions are in the state's ``instructions``).
     """
+    clef.check_placement(placement)
     spec.require_relation()
     assert conditions and len({primary, *conditions}) == len(conditions) + 1 and {primary, *conditions} <= set(spec.fields), (
         primary, conditions)
+    if placement == "state":
+        return Noul(instructions=_CONDITIONAL_QUESTION_SHORT)
     return Noul(instructions=_CONDITIONAL_QUESTION.format(
         record_description=spec.record_description, context_description=spec.context_description,
         primary=primary, primary_desc=spec.field_descriptions[primary],
@@ -179,7 +247,15 @@ def oneshot_question(fields: list[str], spec: DatasetSpec) -> Noul:
     ))
 
 
-def entity_units(items: list[dict], spec: DatasetSpec, contexts: dict[str, str]) -> list[dict]:
+def _with_instructions(state: dict, placement: str, instructions: str) -> dict:
+    """``state`` with ``instructions`` as its first key if ``placement`` is ``state``, else unchanged."""
+    if placement == "per_question":
+        return state
+    assert placement == "state" and "instructions" not in state, placement
+    return {"instructions": instructions, **state}
+
+
+def entity_units(items: list[dict], spec: DatasetSpec, contexts: dict[str, str], placement: str) -> list[dict]:
     """Build one Jev unit per row.
 
     Args:
@@ -187,11 +263,13 @@ def entity_units(items: list[dict], spec: DatasetSpec, contexts: dict[str, str])
         spec: the dataset.
         contexts: document_id -> the context text shown for that document's rows (its own
             unless the context control swapped it).
+        placement: ``instruction_placement`` (``clef.PLACEMENTS``).
 
     Returns:
         One dict per row with ``doc_id``, ``row_ordinal``, ``spans`` and ``record`` (``id``,
         ``state``, and one question per non-null field, keyed by field).
     """
+    clef.check_placement(placement)
     units = []
     for it in items:
         values = clef.item_values(it, spec)
@@ -203,8 +281,8 @@ def entity_units(items: list[dict], spec: DatasetSpec, contexts: dict[str, str])
             "spans": it["spans"],
             "record": {
                 "id": f"{it['document_id']}|{it['row_ordinal']}",
-                "state": record_state(contexts[it["document_id"]], values, fields),
-                "questions": {f: entity_question(f, spec) for f in fields},
+                "state": _with_instructions(record_state(contexts[it["document_id"]], values, fields), placement, entity_instructions(spec) if placement == "state" else ""),
+                "questions": {f: entity_question(f, spec, placement) for f in fields},
             },
         })
     return units
@@ -224,20 +302,35 @@ def _sample_unit(s: dict, ents: list[dict], state: dict, question: Noul) -> dict
     }
 
 
-def conditional_units(samples: list[dict], spec: DatasetSpec, contexts: dict[str, str]) -> list[dict]:
-    """Build one Jev unit per conditional sample (output of ``clef.load_samples``).
+def conditional_units(samples: list[dict], spec: DatasetSpec, contexts: dict[str, str], placement: str,
+                      values_in_question: bool) -> list[dict]:
+    """Build one Jev unit per conditional sample (output of ``clef.load_samples``). ``placement``: ``instruction_placement``.
+
+    ``values_in_question``: the entities are in the question, not the state (needs ``placement == "state"``); see ``clef.conditional_units``.
 
     Returns:
         One dict per sample with the keys of ``clef.conditional_units`` (``fields`` primary first,
         ``label_valid`` = the sample's own label) and ``record`` (one ``noul`` question).
     """
+    clef.check_placement(placement)
+    if values_in_question and placement != "state":
+        raise ValueError("values_in_question needs instruction_placement: state")
     units = []
     for s in samples:
         prim, conds = s["primary"], s["conditions"]
         assert conds, s["sample_id"]
-        state = conditional_state(
-            contexts[s["document_id"]], (prim["field"], prim["value"]), [(e["field"], e["value"]) for e in conds])
-        u = _sample_unit(s, [prim, *conds], state, conditional_question(prim["field"], [e["field"] for e in conds], spec))
+        question = conditional_question(prim["field"], [e["field"] for e in conds], spec, placement)
+        if values_in_question:
+            state = {"instructions": conditional_instructions(spec, True), "context": contexts[s["document_id"]]}
+            values = {e["field"]: e["value"] for e in [prim, *conds]}
+            question = Noul(instructions=_CONDITIONAL_QUESTION_VALUES.format(
+                primary_text=clef.render_record_text(values, [prim["field"]]),
+                conditions_text=clef.render_record_text(values, [e["field"] for e in conds])))
+        else:
+            state = _with_instructions(conditional_state(
+                contexts[s["document_id"]], (prim["field"], prim["value"]), [(e["field"], e["value"]) for e in conds]),
+                placement, conditional_instructions(spec, False) if placement == "state" else "")
+        u = _sample_unit(s, [prim, *conds], state, question)
         u.update(primary=prim["field"], conditions=[e["field"] for e in conds], primary_valid=prim["valid"],
                  invalid_conditions=[e["field"] for e in conds if not e["valid"]])
         units.append(u)
@@ -482,14 +575,17 @@ def build_units(task: str, p: dict, seed: int, spec: DatasetSpec, repo_root: Pat
         context_doc = {d: inv[shown[d]] for d in contexts}
 
     if task == "jev_entity_row":
-        units = entity_units(items, spec, shown)
+        units = entity_units(items, spec, shown, p["instruction_placement"])
     elif task == "jev_relation_conditional":
-        units = conditional_units(items, spec, shown)
+        units = conditional_units(items, spec, shown, p["instruction_placement"], p["values_in_question"])
     else:
         units = oneshot_units(items, spec, shown)
     assert len(units) == len(items), "unit count != input count"
     for u in units:
         u["context_doc"] = context_doc[u["doc_id"]]
+    if task == "jev_relation_conditional" and p["values_in_question"]:   # one request per document and chunk, not per sample
+        units = packing.pack_units(units, p["max_questions_per_record"], p["pack_distinct_key"], seed if p["pack_shuffle"] else None)
+        assert sum(packing.n_members(u) for u in units) == len(items)
     return units, {"n_items": len(items), "n_units": len(units)}
 
 
@@ -510,6 +606,10 @@ def run(cfg: dict, spec: DatasetSpec, run_dir: Path, repo_root: Path, model_cfg:
     """
     task, p, seed = cfg["task"], cfg["params"], int(cfg["seed"])
     validate_params(p)
+    if task != "jev_record_oneshot":   # the one-shot task has no instruction_placement
+        clef.check_placement(p["instruction_placement"])
+    if task == "jev_relation_conditional":
+        clef.check_pack_params(p)
     t0 = time.perf_counter()
     units, metrics = build_units(task, p, seed, spec, repo_root)
     assert units, "no records to score"
@@ -524,7 +624,12 @@ def run(cfg: dict, spec: DatasetSpec, run_dir: Path, repo_root: Path, model_cfg:
     metrics["determinism_check_n"] = p["determinism_check_n"]
     metrics["determinism_max_abs_diff"] = max_diff
 
-    cols = _entity_columns(units, results) if task == "jev_entity_row" else _sample_columns(units, results)
+    if task == "jev_entity_row":
+        cols = _entity_columns(units, results)
+    elif any("members" in u for u in units):   # packed requests: one prediction per sample again (n_tokens = its request's tokens)
+        cols = _sample_columns(*packing.unpack(units, results))
+    else:
+        cols = _sample_columns(units, results)
     (run_dir / "artifacts").mkdir(parents=True, exist_ok=True)
     np.savez_compressed(run_dir / "artifacts" / "jev_predictions.npz", **cols)
     metrics.update(clef.summarize(cols))

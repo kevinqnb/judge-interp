@@ -84,7 +84,7 @@ def test_build_writes_files_that_clef_loads_and_turns_into_units(data_root, tmp_
         assert all(len(p) == 2 and p[0]["cell"] == p[1]["cell"] and sorted(bool(s["error_type"]) for s in p) == [False, True]
                    for p in by_pair.values())
         contexts = {x["document_id"]: "text " + x["document_id"] for x in samples}
-        units = (clef.conditional_units if f["task"] == "clef_relation_conditional" else clef.oneshot_units)(samples, LINE, contexts)
+        units = (lambda ss, sp, cx: clef.conditional_units(ss, sp, cx, "per_question", False) if f["task"] == "clef_relation_conditional" else clef.oneshot_units(ss, sp, cx))(samples, LINE, contexts)
         assert sum(u["label_valid"] for u in units) == f["n_valid"]
     first = (out_dir / "oneshot-test.json").read_text()
     cs.build(data_root, "test", "pairs", out_dir)
@@ -133,7 +133,7 @@ def test_build_subsets_writes_files_that_clef_loads(data_root, tmp_path):
         assert f["n_samples"] == len(rows) and f["n_valid"] == sum(r["valid"] for r in rows)
         assert f["n_valid"] != len(rows) // 2   # subsets are not class-balanced
         contexts = {x["document_id"]: "text " + x["document_id"] for x in samples}
-        units = (clef.conditional_units if f["task"] == "clef_relation_conditional" else clef.oneshot_units)(samples, LINE, contexts)
+        units = (lambda ss, sp, cx: clef.conditional_units(ss, sp, cx, "per_question", False) if f["task"] == "clef_relation_conditional" else clef.oneshot_units(ss, sp, cx))(samples, LINE, contexts)
         assert [u["label_valid"] for u in units] == [r["valid"] for r in rows]
     assert (out_dir / "provenance-test-subsets.json").is_file()
 
@@ -175,7 +175,7 @@ def test_build_line_pairs_writes_a_file_that_clef_loads(data_root, tmp_path):
     samples = clef.load_samples(tmp_path / "out" / "conditional-test-pairs.json", LINE, "clef_relation_conditional")
     parents = json.loads((data_root / "line" / "test.json").read_text())
     assert len(samples) == sum(r["m"] * (r["m"] - 1) // 2 for r in parents if not r["valid"])
-    assert clef.conditional_units(samples, LINE, {s["document_id"]: "ctx" for s in samples})
+    assert clef.conditional_units(samples, LINE, {s["document_id"]: "ctx" for s in samples}, "per_question", False)
 
 
 def test_line_pairs_needs_a_seed(data_root, tmp_path):

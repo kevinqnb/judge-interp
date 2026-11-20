@@ -54,7 +54,7 @@ def test_entity_units_one_question_per_nonnull_field_and_a_json_state():
              rows_per_stratum=strata, context_token_limit=None, read_fields="all")
     items = edr.build_items(SPECS["main"], p, 0, REPO_ROOT, None)
     contexts = {it["document_id"]: it["context"] for it in items}
-    units = jev.entity_units(items, SPECS["main"], contexts)
+    units = jev.entity_units(items, SPECS["main"], contexts, "per_question")
     assert len(units) == len(items)
     for u, it in zip(units, items):
         fields = [sp["field"] for sp in it["spans"]]
@@ -74,7 +74,7 @@ def test_entity_units_one_question_per_nonnull_field_and_a_json_state():
 # ------------------------------------------------------------------ samples
 def test_conditional_units_hand_worked():
     samples = clef.load_samples(SAMPLES / "conditional.json", LINE, "clef_relation_conditional")
-    units = jev.conditional_units(samples, LINE, _contexts(samples))
+    units = jev.conditional_units(samples, LINE, _contexts(samples), "per_question", False)
     assert [u["label_valid"] for u in units] == [True, False, False, True]   # c3: valid primary, corrupted condition -> false
     assert [u["invalid_conditions"] for u in units] == [[], [], ["program_end_date"], []]
     u = units[2]
@@ -100,6 +100,8 @@ def test_oneshot_units_hand_worked():
 @pytest.mark.parametrize("task,fname", [("jev_relation_conditional", "conditional.json"), ("jev_record_oneshot", "oneshot.json")])
 def test_build_units_sample_tasks_and_context_control(task, fname):
     p = dict(data_root=SAMPLE_DATA_ROOT, samples_path=f"tests/fixtures/clef_samples_mini/{fname}", context_control="none")
+    if task == "jev_relation_conditional":
+        p.update(instruction_placement="per_question", values_in_question=False, max_questions_per_record=1, pack_distinct_key=None, pack_shuffle=False)
     units, m = jev.build_units(task, p, 0, LINE, REPO_ROOT)
     assert m == {"n_items": 4, "n_units": 4}
     ctx = _contexts([{"document_id": "doc-a"}, {"document_id": "doc-b"}])
@@ -112,7 +114,7 @@ def test_build_units_sample_tasks_and_context_control(task, fname):
 
 def test_sample_columns_match_clef_minus_logits():
     samples = clef.load_samples(SAMPLES / "conditional.json", LINE, "clef_relation_conditional")
-    units = jev.conditional_units(samples, LINE, _contexts(samples))
+    units = jev.conditional_units(samples, LINE, _contexts(samples), "per_question", False)
     for u in units:
         u["context_doc"] = u["doc_id"]
     results = [{"p_true": np.array([p]), "n_tokens": n} for p, n in zip([0.9, 0.1, 0.2, 0.8], [10, 11, 12, 13])]
@@ -201,7 +203,7 @@ def test_run_end_to_end_with_a_fake_client(tmp_path, monkeypatch):
     fake.p_for = p_for
     cfg = {"task": "jev_relation_conditional", "seed": 0, "params": dict(
         data_root=SAMPLE_DATA_ROOT, samples_path="tests/fixtures/clef_samples_mini/conditional.json", context_control="none",
-        determinism_check_n=2, determinism_atol=0.0, known_answer_check=False)}
+        instruction_placement="per_question", values_in_question=False, max_questions_per_record=1, pack_distinct_key=None, pack_shuffle=False, determinism_check_n=2, determinism_atol=0.0, known_answer_check=False)}
     m = jev.run(cfg, LINE, tmp_path, REPO_ROOT, {"model": MODEL, "retry": {}})
     cols = np.load(tmp_path / "artifacts" / "jev_predictions.npz")
     assert list(cols["sample_id"]) == list(labels) and m["n_predictions"] == 4

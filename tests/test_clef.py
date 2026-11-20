@@ -54,7 +54,7 @@ def test_load_release_code_refuses_a_hash_mismatch():
 def test_entity_units_one_question_per_nonnull_field():
     items = _entity_items("main")
     contexts = {it["document_id"]: it["context"] for it in items}
-    units = clef.entity_units(items, SPECS["main"], contexts)
+    units = clef.entity_units(items, SPECS["main"], contexts, "per_question")
     assert len(units) == len(items)
     for u, it in zip(units, items):
         assert list(u["record"]["questions"]) == [sp["field"] for sp in it["spans"]]
@@ -70,7 +70,7 @@ def test_entity_units_one_question_per_nonnull_field():
 
 
 def test_criterion_two_points_at_the_field_list_only_where_there_is_one():
-    clef_q = clef.entity_question("property", SPECS["main"])["instructions"]
+    clef_q = clef.entity_question("property", SPECS["main"], "per_question")["instructions"]
     assert "as this field is described" in clef_q and "list of fields" not in clef_q
     qwen = edr.build_instructions(SPECS["main"])
     assert "as described in the list of fields above" in qwen and "as this field is described" not in qwen
@@ -79,7 +79,7 @@ def test_criterion_two_points_at_the_field_list_only_where_there_is_one():
 def test_entity_question_forbids_outside_knowledge_and_state_has_no_null_line():
     items = _entity_items("main")
     contexts = {it["document_id"]: it["context"] for it in items}
-    for u in clef.entity_units(items, SPECS["main"], contexts):
+    for u in clef.entity_units(items, SPECS["main"], contexts, "per_question"):
         assert "null" not in u["record"]["state"].split("## EXTRACTED RECORD\n")[1]
         for q in u["record"]["questions"].values():
             assert "Do not use outside knowledge" in q["instructions"]
@@ -100,7 +100,7 @@ def _contexts(samples):
 
 def test_conditional_units_hand_worked():
     samples = clef.load_samples(SAMPLES / "conditional.json", LINE, "clef_relation_conditional")
-    units = clef.conditional_units(samples, LINE, _contexts(samples))
+    units = clef.conditional_units(samples, LINE, _contexts(samples), "per_question", False)
     assert [u["sample_id"] for u in units] == ["c1", "c2", "c3", "c4"]
     # label = primary AND every condition valid; c3 pins "valid primary, corrupted condition" -> false
     assert [u["label_valid"] for u in units] == [True, False, False, True]
@@ -131,7 +131,7 @@ def test_oneshot_units_hand_worked():
 
 
 def test_conditional_question_names_primary_and_lists_conditions():
-    text = clef.conditional_question("channel", ["sub_amount", "program_end_date"], LINE)["instructions"]
+    text = clef.conditional_question("channel", ["sub_amount", "program_end_date"], LINE, "per_question")["instructions"]
     assert f"`channel`: {LINE.field_descriptions['channel']}" in text
     assert f"- `sub_amount`: {LINE.field_descriptions['sub_amount']}" in text and "- `program_end_date`:" in text
     assert "- `program_start_date`" not in text and "- `channel`" not in text  # only the present conditions
@@ -142,7 +142,7 @@ def test_conditional_question_names_primary_and_lists_conditions():
     assert "do not use outside knowledge" in text
     for bad in (["channel"], [], ["sub_amount", "sub_amount"], ["nope"]):
         with pytest.raises(AssertionError):
-            clef.conditional_question("channel", bad, LINE)
+            clef.conditional_question("channel", bad, LINE, "per_question")
 
 
 def test_oneshot_question_has_entity_criteria_and_relation_and_points_at_the_field_list():
@@ -187,7 +187,7 @@ def test_load_samples_refuses_malformed_files(tmp_path):
 
 def test_sample_columns_hand_worked():
     samples = clef.load_samples(SAMPLES / "conditional.json", LINE, "clef_relation_conditional")
-    units = clef.conditional_units(samples, LINE, _contexts(samples))
+    units = clef.conditional_units(samples, LINE, _contexts(samples), "per_question", False)
     for u in units:
         u["context_doc"] = u["doc_id"]
     results = [{"logits": np.array([[l, 0.0]], dtype=np.float32), "p_true": np.array([1 / (1 + np.exp(-l))]), "n_tokens": 10 + i}
@@ -207,6 +207,8 @@ def test_sample_columns_hand_worked():
 @pytest.mark.parametrize("task,fname", [("clef_relation_conditional", "conditional.json"), ("clef_record_oneshot", "oneshot.json")])
 def test_build_units_sample_tasks_and_context_control(task, fname):
     p = dict(data_root=SAMPLE_DATA_ROOT, samples_path=f"tests/fixtures/clef_samples_mini/{fname}", context_control="none")
+    if task == "clef_relation_conditional":
+        p.update(instruction_placement="per_question", values_in_question=False, max_questions_per_record=1, pack_distinct_key=None, pack_shuffle=False)
     units, m = clef.build_units(task, p, 0, LINE, REPO_ROOT)
     assert m == {"n_items": 4, "n_units_before_filter": 4}
     assert all(u["context_doc"] == u["doc_id"] for u in units)
