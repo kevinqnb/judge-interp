@@ -13,6 +13,7 @@ params:
   device: cuda
   overlong_docs: exclude
   context_control: none
+  instruction_placement: per_question   # the instructions are in each question (the original prompt)
   determinism_check_n: 5
   known_answer_check: true
   split: train

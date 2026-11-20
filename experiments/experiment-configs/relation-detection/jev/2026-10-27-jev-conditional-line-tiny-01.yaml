@@ -13,6 +13,11 @@ params:
   dataset_config: experiments/dataset-configs/vrdu_line.py
   model_config: experiments/model-configs/jev.yaml
   context_control: none
+  instruction_placement: per_question   # the instructions are in each question (the original prompt)
+  values_in_question: false   # the primary entity / conditions are sections of the state (not in the question)
+  max_questions_per_record: 1   # one sample per record
+  pack_distinct_key: null
+  pack_shuffle: false   # the samples file's order
   determinism_check_n: 5
   determinism_atol: 0.15
   known_answer_check: true

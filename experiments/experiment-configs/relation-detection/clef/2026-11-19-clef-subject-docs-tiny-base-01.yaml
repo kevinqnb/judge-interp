@@ -1,0 +1,31 @@
+id: 2026-11-19-clef-subject-docs-tiny-base-01
+project: judge-interp
+task: clef_relation_conditional
+description: >-
+  PACKING LADDER, TINY: all 712 subsets of 3 test documents (474 valid; 5, 11 and 17 pair ids), common-subject instructions. Predicted for every layout: n_items = 712, n_predictions = 712 (no document over-length), mean P(true) higher on valid than invalid; pack10 reads 96 records (K=1 layouts: 712) and about 0.6M input tokens against about 3.7M for the unpacked layouts. Layout 'base': the original prompt: every question carries its full instructions, the entities are sections of the state. Same samples file and params as the other layouts of this ladder, so the layouts are paired sample by sample. Samples: experiments/clef-samples/conditional-test-subsets-docs-tiny.json.
+seed: 0
+params:
+  data_root: data
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  model_config: experiments/model-configs/clef.yaml
+  device: cuda
+  overlong_docs: exclude
+  context_control: none
+  instruction_placement: per_question
+  values_in_question: false
+  max_questions_per_record: 1
+  pack_distinct_key: null
+  pack_shuffle: false   # the samples file's order
+  determinism_check_n: 5
+  known_answer_check: true
+  samples_path: experiments/clef-samples/conditional-test-subsets-docs-tiny.json
+
+  # -- experiments/submit.sh resources --
+  # gpu_type is pinned to L40S for every run in this group so runtimes are comparable across
+  # models and Clef; walltime is ~2x the tiny-test estimate (2026-10-25-*-tiny-0*: ~0.5 s/prompt
+  # for the representation models, 0.7-1.2 s/record for Clef). Shards resume if a job is killed.
+  gpu_type: L40S
+  gpu_memory: 48G
+  gpu_c: 8.9
+  omp: 8
+  walltime: "01:00:00"

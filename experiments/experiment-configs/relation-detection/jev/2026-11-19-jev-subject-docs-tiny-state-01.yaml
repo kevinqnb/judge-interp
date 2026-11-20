@@ -1,0 +1,25 @@
+id: 2026-11-19-jev-subject-docs-tiny-state-01
+project: judge-interp
+task: jev_relation_conditional
+description: >-
+  PACKING LADDER, TINY: all 712 subsets of 3 test documents (474 valid; 5, 11 and 17 pair ids), common-subject instructions. Predicted for every layout: n_items = 712, n_predictions = 712 (no document over-length), mean P(true) higher on valid than invalid; pack10 reads 96 records (K=1 layouts: 712) and about 0.6M input tokens against about 3.7M for the unpacked layouts. Layout 'state': step 1: the instructions stated once in the state, a short question, the entities still sections of the state. Same samples file and params as the other layouts of this ladder, so the layouts are paired sample by sample. Samples: experiments/clef-samples/conditional-test-subsets-docs-tiny.json.
+seed: 0
+params:
+  data_root: data
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  model_config: experiments/model-configs/jev.yaml
+  context_control: none
+  instruction_placement: state
+  values_in_question: false
+  max_questions_per_record: 1
+  pack_distinct_key: null
+  pack_shuffle: false   # the samples file's order
+  determinism_check_n: 5
+  determinism_atol: 0.15
+  known_answer_check: true
+  samples_path: experiments/clef-samples/conditional-test-subsets-docs-tiny.json
+
+  # -- experiments/submit.sh --api resources (CPU job: the model runs remotely) --
+  # ~0.1 s/request in the tiny run -> ~1 h for 35366; walltime ~4x that.
+  omp: 4
+  walltime: "00:30:00"

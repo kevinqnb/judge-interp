@@ -17,6 +17,7 @@ params:
   overlong_docs: exclude
   # "none": the document's own OCR text; "other_document": another document's (ablation: AUROC should fall toward 0.5).
   context_control: none
+  instruction_placement: per_question   # the instructions are in each question (the original prompt)
   # re-score the first N records and assert bitwise-identical logits (0 = off)
   determinism_check_n: 5
   # score a hand-built known-answer record first and assert its answer

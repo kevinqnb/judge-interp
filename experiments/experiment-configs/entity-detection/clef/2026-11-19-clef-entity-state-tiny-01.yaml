@@ -1,0 +1,33 @@
+id: 2026-11-19-clef-entity-state-tiny-01
+project: judge-interp
+task: clef_entity_row
+description: >-
+  INSTRUCTIONS IN THE STATE (step 1 of the token-efficiency work): identical rows, params and resources as 2026-10-25-clef-entity-main-tiny-01; only params.instruction_placement differs (state: the task's instructions are stated once in the state, each question is one short sentence pointing at them; the record / entity values stay in the state). Compare with 2026-10-25-clef-entity-main-tiny-01.
+  Tiny GPU test of Clef entity detection, main eval dataset, test split: 4 rows per stratum plus the patched rows of those strata (45 records, the same rows as 2026-11-19-jev-entity-state-tiny-01; predicted n_predictions = 391 less any over-length exclusions).
+  Confirms GPU plumbing, the efficiency measurement and the sanity controls only.
+  Expected: known-answer check passes, the 5-record determinism rescore is bitwise identical, eff_output_tokens_total = 0, GPU peak memory not None.
+seed: 0
+params:
+  data_root: data
+  dataset_config: experiments/dataset-configs/vrdu_main.py
+  model_config: experiments/model-configs/clef.yaml
+  device: cuda
+  overlong_docs: exclude
+  context_control: none
+  instruction_placement: state   # the instructions are stated once in the state; each question is one short sentence
+  determinism_check_n: 5
+  known_answer_check: true
+  split: test
+  read_fields: all   # patched rows: Clef asks every question
+  error_types: [inter_document, cross_type]
+  rows_per_stratum:
+    valid: 4
+    inter_document: 4
+    cross_type: 4
+
+  # -- experiments/submit.sh resources (tiny test) --
+  gpu_type: L40S
+  gpu_memory: 48G
+  gpu_c: 8.9
+  omp: 8
+  walltime: "00:30:00"

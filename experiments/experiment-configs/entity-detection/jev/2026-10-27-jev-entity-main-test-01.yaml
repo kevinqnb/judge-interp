@@ -12,6 +12,7 @@ params:
   dataset_config: experiments/dataset-configs/vrdu_main.py
   model_config: experiments/model-configs/jev.yaml
   context_control: none
+  instruction_placement: per_question   # the instructions are in each question (the original prompt)
   determinism_check_n: 5
   determinism_atol: 0.15
   known_answer_check: true
