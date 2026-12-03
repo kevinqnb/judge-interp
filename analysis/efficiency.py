@@ -110,6 +110,13 @@ def load_lm_run(run_id: str, runs_root: Path, expected_task: str, layer: int, p:
             "gpu_bytes": float(em[f"eff_gpu_{p['gpu_memory']}_bytes_max"]), "activation_bytes": float(em[f"eff_rep_bytes_layer_{layer}"])}
 
 
+def _judge_counts(run_id: str, metrics: dict, n_records: int) -> dict:
+    """``n_records`` (judge calls: one per sample, or one per packed record) and ``n_samples`` (the samples scored, ``n_predictions``)."""
+    n_samples = int(metrics["n_predictions"])
+    assert 0 < n_records <= n_samples, f"{run_id}: {n_records} records for {n_samples} scored samples"
+    return {"n_records": n_records, "n_samples": n_samples}
+
+
 def load_clef_run(run_id: str, runs_root: Path, expected_task: str, p: dict) -> dict:
     """A Clef run: ``seconds`` (encode + forward + readout), ``tokens``, ``gpu_bytes``."""
     metrics, cols, eff = _load_run_files(run_id, runs_root, expected_task, "efficiency_records.npz")
@@ -123,7 +130,7 @@ def load_clef_run(run_id: str, runs_root: Path, expected_task: str, p: dict) -> 
     _check_total(run_id, "eff_input_tokens_total", cols["n_tokens"].sum(), em["eff_input_tokens_total"])
     _gpu_peaks(run_id, cols, em, p["gpu_name"], eff)
     return {"run_id": run_id, "seconds": float(sum(cols[c].sum() for c in phases)), "tokens": float(cols["n_tokens"].sum()),
-            "gpu_bytes": float(em[f"eff_gpu_{p['gpu_memory']}_bytes_max"])}
+            "gpu_bytes": float(em[f"eff_gpu_{p['gpu_memory']}_bytes_max"]), **_judge_counts(run_id, metrics, len(cols["n_tokens"]))}
 
 
 def load_jev_run(run_id: str, runs_root: Path, expected_task: str) -> dict:
@@ -134,7 +141,8 @@ def load_jev_run(run_id: str, runs_root: Path, expected_task: str) -> dict:
     assert len(cols["input_tokens"]) == int(metrics["eff_n_requests"]), f"{run_id}: unit counts disagree"
     _check_total(run_id, "eff_seconds_request_total", cols["seconds_request"].sum(), metrics["eff_seconds_request_total"])
     _check_total(run_id, "eff_input_tokens_total", cols["input_tokens"].sum(), metrics["eff_input_tokens_total"])
-    return {"run_id": run_id, "seconds": float(cols["seconds_request"].sum()), "tokens": float(cols["input_tokens"].sum())}
+    return {"run_id": run_id, "seconds": float(cols["seconds_request"].sum()), "tokens": float(cols["input_tokens"].sum()),
+            **_judge_counts(run_id, metrics, len(cols["input_tokens"]))}
 
 
 def check_data(run_id: str, runs_root: Path, dataset_config: str, expected: dict) -> None:
@@ -142,6 +150,18 @@ def check_data(run_id: str, runs_root: Path, dataset_config: str, expected: dict
     params = yaml.safe_load((runs_root / run_id / "config.snapshot.yaml").read_text())["params"]
     assert params["dataset_config"] == dataset_config, f"{run_id}: dataset_config {params['dataset_config']!r}, expected {dataset_config!r}"
     for k, v in expected.items():
+        assert params[k] == v, f"{run_id}: {k} {params[k]!r}, expected {v!r}"
+
+
+def check_layout(run_id: str, runs_root: Path, expect: dict, absent: list) -> None:
+    """The run's prompt layout is the one the config labels it with: every ``expect`` param (``instruction_placement``,
+    ``max_questions_per_record``, ...) equals the snapshot's, and every ``absent`` key is not in it (a run from before the
+    option existed, i.e. the original prompt)."""
+    params = yaml.safe_load((runs_root / run_id / "config.snapshot.yaml").read_text())["params"]
+    for k in absent:
+        assert k not in params, f"{run_id}: has {k!r} = {params[k]!r}, expected a run from before that option"
+    for k, v in expect.items():
+        assert k in params, f"{run_id}: no param {k!r} in the snapshot"
         assert params[k] == v, f"{run_id}: {k} {params[k]!r}, expected {v!r}"
 
 
@@ -160,12 +180,16 @@ def load_task(t: dict, methods: dict, runs_root: Path, p: dict) -> dict:
             lm[label][split] = load_lm_run(m[f"{split}_run_id"], runs_root, t["lm_task"], m["layer"], p)
     for label, j in judge_cfg.items():
         check_data(j["run_id"], runs_root, t["dataset_config"], t["judge_params"])
+        check_layout(j["run_id"], runs_root, j["expect"], j["absent"])
         if j["judge"] == "clef":
             run = load_clef_run(j["run_id"], runs_root, j["task"], p)
         else:
             assert j["judge"] == "jev", j["judge"]
             run = load_jev_run(j["run_id"], runs_root, j["task"])
         judge[label] = {"judge": j["judge"], "run": run}
+    for kind in {j["judge"] for j in judge.values()}:   # layouts of one judge must have scored the same samples, or a bar is cheaper for doing less
+        counts = {label: j["run"]["n_samples"] for label, j in judge.items() if j["judge"] == kind}
+        assert len(set(counts.values())) == 1, f"{t['name']}: {kind} runs scored different numbers of samples: {counts}"
     return {"lm": lm, "judge": judge}
 
 
@@ -287,6 +311,9 @@ def run(cfg: dict, runs_root: Path) -> dict:
         total = per_task["total"]
         plot_bars(total, methods, spec, p, fig_dir / f"{fig_name}.pdf")
         plot_legend([m for m in methods if m in total], methods, spec, p, fig_dir / f"{fig_name}_legend.pdf")
+    for n in names:   # per judge: calls and samples scored (a packed run has fewer calls than samples)
+        for label, j in tasks[n]["judge"].items():
+            metrics[f"{n}_n_records_{label}"], metrics[f"{n}_n_samples_{label}"] = float(j["run"]["n_records"]), float(j["run"]["n_samples"])
     for label in p["methods"]:
         if label in tasks[names[0]]["lm"]:
             for split in ("train", "test"):

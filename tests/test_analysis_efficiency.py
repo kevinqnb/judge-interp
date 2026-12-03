@@ -68,14 +68,15 @@ def write_lm_run(root: Path, run_id: str, task: str, split: str, trace: list, to
     np.savez(d / "artifacts" / "efficiency_rows.npz", **cols)
 
 
-def write_clef_run(root: Path, run_id: str, task: str, k: int) -> None:
+def write_clef_run(root: Path, run_id: str, task: str, k: int, n_samples: int = 2, layout: dict | None = None) -> None:
+    layout = layout or {}
     cols = {"seconds_encode": np.full(2, 0.1), "seconds_forward": np.array([5.0, 5.0]) * k, "seconds_readout": np.full(2, 0.01),
             "n_tokens": np.array([15, 25]) * k, "n_questions": np.array([1, 1]), "peak_alloc_bytes": np.full(2, 30 * GB),
             "peak_reserved_bytes": np.full(2, 32 * GB)}
     d = root / run_id
     write_json(d / "run.json", {"status": "success", "task": f"clef_{task}"})
-    write_json(d / "metrics.json", {})
-    write_snapshot(root, run_id, task, **JUDGE_PARAMS[task])
+    write_json(d / "metrics.json", {"n_predictions": n_samples})
+    write_snapshot(root, run_id, task, **JUDGE_PARAMS[task], **layout)
     em = {"eff_n_records": 2, "eff_input_tokens_total": float(cols["n_tokens"].sum()), "eff_gpu_peak_alloc_bytes_max": 30 * GB,
           "eff_gpu_peak_reserved_bytes_max": 32 * GB}
     em.update({f"eff_{c}_total": float(cols[c].sum()) for c in ("seconds_encode", "seconds_forward", "seconds_readout")})
@@ -83,14 +84,15 @@ def write_clef_run(root: Path, run_id: str, task: str, k: int) -> None:
     np.savez(d / "artifacts" / "efficiency_records.npz", **cols)
 
 
-def write_jev_run(root: Path, run_id: str, task: str, k: int) -> None:
+def write_jev_run(root: Path, run_id: str, task: str, k: int, n_samples: int = 2, layout: dict | None = None) -> None:
+    layout = layout or {}
     cols = {"seconds_request": np.array([1.0, 2.0]) * k, "input_tokens": np.array([20, 30]) * k, "output_tokens": np.array([1, 1]),
             "n_questions": np.array([1, 1])}
     d = root / run_id
     write_json(d / "run.json", {"status": "success", "task": f"jev_{task}"})
-    write_json(d / "metrics.json", {"eff_n_requests": 2, "eff_seconds_request_total": float(cols["seconds_request"].sum()),
+    write_json(d / "metrics.json", {"n_predictions": n_samples, "eff_n_requests": 2, "eff_seconds_request_total": float(cols["seconds_request"].sum()),
                                     "eff_input_tokens_total": float(cols["input_tokens"].sum())})
-    write_snapshot(root, run_id, task, **JUDGE_PARAMS[task])
+    write_snapshot(root, run_id, task, **JUDGE_PARAMS[task], **layout)
     (d / "artifacts").mkdir(parents=True, exist_ok=True)
     np.savez(d / "artifacts" / "efficiency_records.npz", **cols)
 
@@ -107,8 +109,8 @@ def make_task(root: Path, task: str) -> dict:
     write_clef_run(root, f"{task}-clef", task, k)
     write_jev_run(root, f"{task}-jev", task, k)
     return {"name": task, "dataset_config": DATASET[task], "lm_task": LM_TASK[task], "lm": lm, "judge_params": JUDGE_PARAMS[task],
-            "judges": {"clef": {"judge": "clef", "task": f"clef_{task}", "run_id": f"{task}-clef"},
-                       "jev": {"judge": "jev", "task": f"jev_{task}", "run_id": f"{task}-jev"}}}
+            "judges": {"clef": {"judge": "clef", "task": f"clef_{task}", "run_id": f"{task}-clef", "expect": {}, "absent": ["instruction_placement"]},
+                       "jev": {"judge": "jev", "task": f"jev_{task}", "run_id": f"{task}-jev", "expect": {}, "absent": ["instruction_placement"]}}}
 
 
 def cfg_params(root: Path, **over) -> dict:
@@ -223,3 +225,47 @@ def test_run_writes_metrics_and_figures(world, tmp_path, monkeypatch):
     assert m["total_memory_usage_qwen_sum"] == 28.0 * GB
     assert "total_memory_usage_jev_decisions" not in m
     assert json.loads((world / "eff" / "metrics.json").read_text()) == m
+
+
+def test_layout_gate_refuses_a_mislabelled_run(world):
+    p = cfg_params(world)
+    p["tasks"][0]["judges"]["clef"] = {**p["tasks"][0]["judges"]["clef"], "expect": {"instruction_placement": "state"}, "absent": []}
+    with pytest.raises(AssertionError, match="no param 'instruction_placement'"):
+        load_all(world, p)   # labelled state, but the run predates the option
+    write_clef_run(world, "entity-clef", "entity", 1, layout={"instruction_placement": "per_question"})
+    with pytest.raises(AssertionError, match="instruction_placement 'per_question', expected 'state'"):
+        load_all(world, p)
+    write_clef_run(world, "entity-clef", "entity", 1, layout={"instruction_placement": "state"})
+    load_all(world, p)
+    p["tasks"][0]["judges"]["clef"]["absent"] = ["instruction_placement"]   # labelled original, but the run has the option
+    with pytest.raises(AssertionError, match="expected a run from before that option"):
+        load_all(world, p)
+
+
+def test_layouts_of_a_judge_must_score_the_same_samples(world):
+    """A packed layout adds a bar next to the original: 2 records for 2 samples vs 1 record for 2 samples; a bar that scored fewer samples is refused."""
+    p = cfg_params(world)
+    task = p["tasks"][0]
+    write_clef_run(world, "entity-clef-state", "entity", 1, n_samples=2, layout={"instruction_placement": "state"})
+    task["judges"]["clef_state"] = {"judge": "clef", "task": "clef_entity", "run_id": "entity-clef-state", "expect": {"instruction_placement": "state"}, "absent": []}
+    p["methods"]["clef_state"] = "Clef (state)"
+    p["tasks"][1] = {**p["tasks"][1], "judges": {**p["tasks"][1]["judges"], "clef_state": {**task["judges"]["clef_state"], "run_id": "relation-clef"}}}
+    p["tasks"][1]["judges"]["clef_state"].update(task="clef_relation", expect={}, absent=["instruction_placement"])
+    agg = load_all(world, p)
+    assert agg["token_usage"]["entity"]["clef_state"] == {"decisions": 40.0}
+    write_clef_run(world, "entity-clef-state", "entity", 1, n_samples=3, layout={"instruction_placement": "state"})   # 3 samples vs the original's 2
+    with pytest.raises(AssertionError, match="different numbers of samples"):
+        load_all(world, p)
+
+
+def test_records_may_not_exceed_samples(world):
+    p = cfg_params(world)
+    write_clef_run(world, "entity-clef", "entity", 1, n_samples=1)   # 2 records for 1 sample
+    with pytest.raises(AssertionError, match="records for"):
+        load_all(world, p)
+
+
+def test_run_reports_calls_and_samples(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(ef, "FIGURES_DIR", tmp_path / "figures")
+    m = ef.run({"id": "eff", "params": cfg_params(world)}, world)
+    assert m["entity_n_records_clef"] == 2.0 and m["entity_n_samples_clef"] == 2.0 and m["relation_n_samples_jev"] == 2.0
