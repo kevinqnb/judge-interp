@@ -365,7 +365,7 @@ def test_run_end_to_end_on_synthetic_runs(tmp_path, monkeypatch):
          "models": [{"label": "m", "train_run_id": "m-train", "test_run_id": "m-test", "layer": 3}],
          "judges": [{"label": "clef", "judge": "clef", "kind": "conditional", "run_id": "clef-run"},
                     {"label": "jev", "judge": "jev", "kind": "conditional", "run_id": "jev-run"}],
-         "max_docs": None, "selection": None, "bilinear": None, "run_controls": False, "report": {"n_boot": 20}, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.5}
+         "max_docs": None, "selection": None, "bilinear": None, "set_models": None, "run_controls": False, "report": {"n_boot": 20}, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.5}
     monkeypatch.setattr(rs, "FIGURES_DIR", tmp_path / "figures")
     monkeypatch.setattr(rs, "report", lambda *a, **k: {})   # one document, one error type here: the report has its own tests below
     m = rs.run({"id": "r1", "seed": 0, "params": p}, runs)
@@ -608,7 +608,7 @@ def _corrupted_parents_run_setup(tmp_path, monkeypatch):
          "train_parents": "data/vrdu/line/train.json", "test_parents": "data/vrdu/line/test.json", "ablations": [], "selection": CP,
          "models": [{"label": "m", "train_run_id": "m-train", "test_run_id": "m-test", "layer": 3}],
          "judges": [{"label": "clef", "judge": "clef", "kind": "conditional", "run_id": "clef-run"}],
-         "max_docs": None, "bilinear": None, "run_controls": False, "report": {"n_boot": 20}, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.5}
+         "max_docs": None, "bilinear": None, "set_models": None, "run_controls": False, "report": {"n_boot": 20}, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.5}
     monkeypatch.setattr(rs, "FIGURES_DIR", tmp_path / "figures")
     monkeypatch.setattr(rs, "report", lambda *a, **k: {})
     return runs, f_te, ids, p
@@ -748,7 +748,7 @@ def _planted_setup(tmp_path, monkeypatch):
     p = {**P, "train_subsets": "data/vrdu/line/train_subsets.json", "test_subsets": "data/vrdu/line/test_subsets.json",
          "train_parents": "data/vrdu/line/train.json", "test_parents": "data/vrdu/line/test.json", "ablations": [], "selection": None,
          "models": [{"label": "m", "train_run_id": "m-train", "test_run_id": "m-test", "layer": 3}], "judges": [],
-         "max_docs": None, "run_controls": True, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.2,
+         "max_docs": None, "set_models": None, "run_controls": True, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.2,
          "bilinear": {"pca_dim": 8, "ranks": [1, 4], "l2s": [0.001, 0.01], "cv_folds": 3, "max_iter": 3000, "tol": 1e-6, "platt_C": 1.0},
          "report": {"n_boot": 20, "methods": methods, "error_type_names": {"intra_document": "Intra-document"}, "font": "DejaVu Serif",
                     "white_frac": 0.3, "mesh_pts": 21, "alpha_floor": 0.15, "band_alpha": 0.35, "alpha_levels": 12, "shuffled_auroc_tolerance": 0.2,
@@ -789,3 +789,36 @@ def test_bilinear_end_to_end_on_planted_pairs_corrupted_parents(tmp_path, monkey
     assert m["m_n"] == m["m_pairs_n"] and m["m_valid_rate"] == 0.5 and m["test_baseline_fields_auroc"] == pytest.approx(0.5, abs=1e-9)
     assert m["pairs_test_baseline_fields_auroc"] == pytest.approx(0.5, abs=1e-9)
     assert m["train_pairs_n_balanced_rows"] == m["train_pairs_n_rows_before"]
+
+
+# ------------------------------------------------------------------------ neural set probes, end to end on planted data
+SET_CFG = {"pca_dim": 8, "device": "cpu", "val_folds": 3, "batch_size": 64, "max_epochs": 300, "patience": 30, "lr": 0.01,
+           "n_train_label_shuffles": 2, "linear_ablation": True, "invariance_atol": 1e-4,
+           "deepsets": {"hidden": [128], "weight_decay": [0.0001], "dropout": 0.0},
+           "settf": {"hidden": [32], "weight_decay": [0.0001], "dropout": 0.0, "heads": 2, "blocks": 2}}
+
+
+def test_set_models_end_to_end_on_planted_pairs(tmp_path, monkeypatch):
+    """PREDICTED BEFORE RUNNING (selection null, all rows; validity = every member pair is one item's, i.e. x.y high): the set
+    transformer finds it (test AUROC > 0.9), deep sets nearly (> 0.85; a small rho learns |sum| imperfectly, test_analysis_set_models);
+    their linear ablation does no better than the linear sum probe (< 0.8, like it); the shuffled-label fits sit at chance (asserted
+    in the run); reversal / padding move no logit; both beat the sum probe (paired CI above 0); a repeat run is identical.
+    OUTCOME (2026-12-07): first run at deepsets width 32 / 80 epochs MISSED (deepsets test 0.776; fit 0.931, val 0.796: it generalises
+    poorly, val ~ test, not a plumbing fault); width 128 / 300 epochs gives deepsets 0.921 (val 0.907). The fixture was widened, the
+    thresholds were not changed."""
+    runs, p = _planted_setup(tmp_path, monkeypatch)
+    methods = {"m": "sum", "m_deepsets": "ds", "m_settf": "st"}
+    p = {**p, "bilinear": None, "set_models": SET_CFG, "report": {**p["report"], "methods": methods}}
+    m = rs.run({"id": "s1", "seed": 0, "params": p}, runs)
+    assert m["m_settf_test_auroc"] > 0.9 and m["m_deepsets_test_auroc"] > 0.85, (m["m_settf_test_auroc"], m["m_deepsets_test_auroc"])
+    assert m["m_deepsets_ablation_linear_test_auroc"] < 0.8 and m["m_test_auroc"] < 0.8
+    for a in ("deepsets", "settf"):
+        assert m[f"m_{a}_control_seed_determinism"] == 1.0 and abs(m[f"m_{a}_control_train_label_shuffle_auroc"] - 0.5) < 0.2
+        assert m[f"m_{a}_control_permutation_max_abs_logit_diff"] <= 1e-4 and m[f"m_{a}_control_padding_max_abs_logit_diff"] <= 1e-4
+        assert m[f"m_{a}_test_auroc_minus_lr_ci_lo"] > 0 and m[f"m_{a}_n"] == m["m_n"]
+    assert m["m_deepsets_test_auroc_minus_linear_ci_lo"] > 0
+    assert (tmp_path / "figures" / "s1" / "calibration_intra_document.pdf").stat().st_size > 0
+    rs.run({"id": "s2", "seed": 0, "params": p}, runs)
+    a, b = np.load(runs / "s1" / "artifacts" / "m_set_test_predictions.npz"), np.load(runs / "s2" / "artifacts" / "m_set_test_predictions.npz")
+    assert sorted(a.files) == ["label_valid", "prob_valid_deepsets", "prob_valid_deepsets_linear", "prob_valid_settf", "subset_id"]
+    assert all(np.array_equal(a[k], b[k]) for k in a.files)

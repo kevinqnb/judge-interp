@@ -27,6 +27,13 @@ report shows (any subset of the scored ones; all are scored in ``metrics.json``)
 All methods are also scored on the size-2 rows alone (``<label>_pairs_*``, ``pairs_calibration_*``), and the model's
 sensitivity to the member order is reported (``swap_*``).
 
+Neural set probes (``params.set_models``, null = off; ``analysis/set_models.py``): per model, deep sets and a set
+transformer on the sequence of the members' activations (PCA-projected on the train members), trained on the same train
+rows as the ``sum`` probe, early-stopped on a held-out fold of train documents: two more methods ``<label>_deepsets``,
+``<label>_settf``. Controls: member reversal and extra padding leave the logits unchanged (asserted), and (``run_controls``)
+the train-label shuffle and seed determinism; ablation (``linear_ablation``): deep sets with no nonlinearity, i.e. a
+logistic regression on the summed projected members.
+
 Methods: a probe per ``params.models`` entry, a Clef / Jev ``subsets`` run per ``params.judges`` entry (nothing
 trained). Metric keys and figure directories are prefixed with the method's ``label``.
 
@@ -91,6 +98,7 @@ INTRA_DOCUMENT = "corrupted_parents_intra_document"   # corrupted_parents restri
 SELECTIONS = (None, CORRUPTED_PARENTS, INTRA_DOCUMENT)   # the values of ``params.selection``
 JUDGE_TASKS = ("conditional", "oneshot")
 BIL_SUFFIXES = ("bil_prod", "bil_min", "bil_prod_platt", "bil_min_platt")   # the bilinear methods of a model, after its label
+SET_ARCHS = ("deepsets", "settf")   # the neural set methods of a model, after its label (analysis/set_models.py ARCHS)
 # Per-row columns of a subsets frame (besides the python lists ``members``, ``rows``).
 SUBSET_COLS = ("subset_id", "parent_id", "pair_id", "doc", "cell", "error_type", "parent_valid", "size", "parent_size", "fields",
                "n_corrupted", "y", "kind")
@@ -754,6 +762,91 @@ def run_bilinear(label: str, p: dict, seed: int, tr: dict, te: dict, sub_tr: dic
     return m, probs
 
 
+def run_set_models(label: str, p: dict, seed: int, tr: dict, te: dict, y_tr: np.ndarray, docs_tr: np.ndarray, rows_tr: list[np.ndarray],
+                   rows_ev: list[np.ndarray], ev: dict, lr_probs: np.ndarray, art_dir: Path) -> tuple[dict, dict[str, np.ndarray]]:
+    """One model's neural set probes (``analysis/set_models.py``), scored on the common rows as two methods
+    (``SET_ARCHS``): deep sets and a set transformer on the sequence of member activations. Writes
+    ``<label>_<arch>_model.npz`` and ``<label>_set_test_predictions.npz`` to ``art_dir``.
+
+    Args:
+        label: the model's label.
+        p: the config's ``params`` (``set_models``, ``report.n_boot``, ``ci_level``, controls).
+        seed: seeds the validation split, the initialisation, the batch order and the shuffles.
+        tr, te: the model's centred train / test splits.
+        y_tr, docs_tr, rows_tr: label, document and member spans in ``tr`` of every train subset the model scored
+            (the rows the ``sum`` probe is trained on).
+        rows_ev: member spans in ``te`` of each common test row; ev: the common test rows.
+        lr_probs: the ``sum`` probe's ``P(valid)`` on ``ev`` (for the paired AUROC difference).
+        art_dir: directory of the run's artifacts.
+
+    Returns:
+        ``(metrics, probs)``: metrics (unprefixed; ``<arch>_*``) and ``P(valid)`` per row of ``ev`` for each arch.
+
+    Raises:
+        AssertionError: bad ``set_models`` keys, a non-CPU device, outputs that change under a member permutation or
+            extra padding by more than ``invariance_atol``, the train-label shuffle AUROC not ~0.5, or a same-seed
+            refit that differs.
+    """
+    sm, cfg = sibling("set_models"), p["set_models"]
+    assert sorted(cfg) == sorted(sm.CONFIG_KEYS), f"set_models keys {sorted(cfg)} != {sorted(sm.CONFIG_KEYS)}"
+    sm.set_determinism(cfg["device"])
+    assert len(y_tr) == len(docs_tr) == len(rows_tr) and y_tr.dtype == bool
+    pca = sm.fit_pca(tr["X"], rows_tr, cfg["pca_dim"])   # train member spans only, unsupervised
+    z_tr, z_te = sm.project(tr["X"], pca), sm.project(te["X"], pca)
+    idx_tr, idx_ev = sm.pad_rows(rows_tr), sm.pad_rows(rows_ev)
+    val = sm.split_fit_val(docs_tr, cfg["val_folds"], seed)
+    bs, atol, y_te = cfg["batch_size"], cfg["invariance_atol"], ev["y"]
+    sigmoid = lambda z: 1.0 / (1.0 + np.exp(-z))
+    m: dict[str, float] = {"set_pca_dim": cfg["pca_dim"], "set_n_fit": int((~val).sum()), "set_n_val": int(val.sum()),
+                           "set_n_val_docs": len(set(docs_tr[val].tolist()))}
+    probs = {}
+    for arch in SET_ARCHS:
+        fit = sm.fit_select(arch, z_tr, idx_tr, y_tr, val, cfg, seed)
+        model, hp = fit["model"], fit["hp"]
+        z = sm.predict_logits(model, z_te, idx_ev, bs)
+        probs[arch] = sigmoid(z)
+        m.update({f"{arch}_hidden": hp["hidden"], f"{arch}_weight_decay": hp["weight_decay"], f"{arch}_best_epoch": fit["best_epoch"],
+                  f"{arch}_n_epochs": fit["n_epochs"], f"{arch}_val_log_loss": fit["val_log_loss"], f"{arch}_n_params": sm.n_params(model),
+                  f"{arch}_fit_seconds": fit["seconds"],
+                  f"{arch}_fit_auroc": float(roc_auc_score(y_tr[~val], sm.predict_logits(model, z_tr, idx_tr[~val], bs))),
+                  f"{arch}_val_auroc": float(roc_auc_score(y_tr[val], sm.predict_logits(model, z_tr, idx_tr[val], bs)))})
+        m.update({f"{arch}_grid_{n}_val_log_loss": v for n, v in fit["grid"].items()})
+        # known answers of the architecture: a set function ignores the member order and the padding (here: two more pad slots, one row per batch)
+        perm = np.abs(sm.predict_logits(model, z_te, sm.pad_rows([r[::-1] for r in rows_ev]), bs) - z).max()
+        pad = np.abs(sm.predict_logits(model, z_te, sm.pad_rows(rows_ev, idx_ev.shape[1] + 2), 1) - z).max()
+        assert perm <= atol and pad <= atol, f"{label}_{arch}: logits move by {perm:.3g} under member reversal, {pad:.3g} under padding (atol {atol})"
+        m[f"{arch}_control_permutation_max_abs_logit_diff"], m[f"{arch}_control_padding_max_abs_logit_diff"] = float(perm), float(pad)
+        m[f"{arch}_test_auroc_minus_lr_ci_lo"], m[f"{arch}_test_auroc_minus_lr_ci_hi"] = doc_bootstrap_auroc_diff(
+            y_te, probs[arch], lr_probs, ev["doc"], p["report"]["n_boot"], p["ci_level"], seed)
+        if p["run_controls"]:
+            again = sm.fit_one(arch, z_tr, idx_tr[~val], y_tr[~val], idx_tr[val], y_tr[val], hp, cfg, seed)
+            assert np.array_equal(sm.predict_logits(again["model"], z_te, idx_ev, bs), z), f"{label}_{arch}: same-seed refit gave different logits"
+            m[f"{arch}_control_seed_determinism"] = 1.0
+            shuf = []
+            for i in range(cfg["n_train_label_shuffles"]):   # ALL train labels permuted, so early stopping sees shuffled labels too
+                t_s = np.random.default_rng(seed + 1 + i).permutation(y_tr)
+                f_s = sm.fit_one(arch, z_tr, idx_tr[~val], t_s[~val], idx_tr[val], t_s[val], hp, cfg, seed)
+                shuf.append(roc_auc_score(y_te, sm.predict_logits(f_s["model"], z_te, idx_ev, bs)))
+            m[f"{arch}_control_train_label_shuffle_auroc"], m[f"{arch}_control_train_label_shuffle_auroc_std"] = float(np.mean(shuf)), float(np.std(shuf))
+            assert abs(np.mean(shuf) - 0.5) <= p["train_label_shuffle_auroc_tolerance"], (
+                f"{label}_{arch}: mean test AUROC of set probes trained on shuffled TRAIN labels {np.mean(shuf):.4f} is not ~0.5 -- something leaks")
+        np.savez_compressed(art_dir / f"{label}_{arch}_model.npz", pca_mean=pca[0], pca_comps=pca[1], pca_scale=np.float64(pca[2]),
+                            hp_hidden=hp["hidden"], hp_weight_decay=hp["weight_decay"], seed=seed,
+                            **{f"state.{k}": v for k, v in sm.state_arrays(model).items()})
+    extra = {}
+    if cfg["linear_ablation"]:   # ablation direction: deep sets without the nonlinearity = logistic regression on the summed projected members
+        lin = sm.fit_select("deepsets", z_tr, idx_tr, y_tr, val, cfg, seed, linear=True)
+        extra["deepsets_linear"] = sigmoid(sm.predict_logits(lin["model"], z_te, idx_ev, bs))
+        m.update({f"deepsets_ablation_linear_{k}": v for k, v in er.probe_metrics("test", y_te, extra["deepsets_linear"], float(y_te.mean()),
+                                                                                p["decision_threshold"]).items()})
+        m["deepsets_ablation_linear_weight_decay"] = lin["hp"]["weight_decay"]
+        m["deepsets_test_auroc_minus_linear_ci_lo"], m["deepsets_test_auroc_minus_linear_ci_hi"] = doc_bootstrap_auroc_diff(
+            y_te, probs["deepsets"], extra["deepsets_linear"], ev["doc"], p["report"]["n_boot"], p["ci_level"], seed)
+    np.savez_compressed(art_dir / f"{label}_set_test_predictions.npz", subset_id=ev["subset_id"], label_valid=y_te,
+                        **{f"prob_valid_{k}": v for k, v in {**probs, **extra}.items()})
+    return m, probs
+
+
 # ----------------------------------------------------------------------------- report
 def report(ev: dict, probs_by_method: dict[str, np.ndarray], metrics: dict, p: dict, seed: int, fig_dir: Path, out: Path) -> dict:
     """The calibration report on the common rows, then (``selection: null``) the control report on ``control_mask`` of them.
@@ -828,6 +921,7 @@ def run(cfg: dict, runs_root: Path) -> dict:
     fig_dir.mkdir(parents=True, exist_ok=True)
     (out / "artifacts").mkdir(parents=True, exist_ok=True)
     assert isinstance(p["ablations"], list) and set(p["ablations"]) <= set(FEATURES) - {"sum"}, p["ablations"]
+    assert p["set_models"] is None or tuple(sibling("set_models").ARCHS) == SET_ARCHS
     labels = [s["label"] for s in (*p["models"], *p["judges"])]
     assert len(set(labels)) == len(labels) and labels, f"duplicate or no method labels {labels}"
     paths = {k: REPO_ROOT / p[k] for k in ("train_subsets", "test_subsets", "train_parents", "test_parents")}
@@ -913,6 +1007,16 @@ def run(cfg: dict, runs_root: Path) -> dict:
             for sfx, probs in b_probs.items():
                 probs_by_method[f"{label}_{sfx}"] = probs
                 metrics.update({f"{label}_{sfx}_{k_}": v for k_, v in score_method(f"{label}_{sfx}", ev, probs, p, seed).items()})
+    if p["set_models"] is not None:
+        for spec in p["models"]:
+            label, m = spec["label"], lms[spec["label"]]
+            rows_ev = [m["rows_te"][i] for i in evaluated]
+            s_metrics, s_probs = run_set_models(label, p, seed, m["tr"], m["te"], sub_tr["y"][m["idx_tr"]], sub_tr["doc"][m["idx_tr"]], m["rows_tr"],
+                                                rows_ev, ev, probs_by_method[label], art_dir)
+            metrics.update({f"{label}_{k_}": v for k_, v in s_metrics.items()})
+            for arch, probs in s_probs.items():
+                probs_by_method[f"{label}_{arch}"] = probs
+                metrics.update({f"{label}_{arch}_{k_}": v for k_, v in score_method(f"{label}_{arch}", ev, probs, p, seed).items()})
     er.write_probe_train_times(cfg["id"], probe_times)
     for spec in p["judges"]:
         label, j = spec["label"], judges[spec["label"]]
