@@ -24,6 +24,7 @@ params:
   ece_n_boot: 2000
   hist_n_bins: 20
   bilinear: null   # low-rank bilinear pair probe (analysis/bilinear_pairs.py): null = off, else its settings
+  set_models: null   # neural set probes (analysis/set_models.py): null = off
   run_controls: true
   # test AUROC is averaged over n_shuffles permuted-train-label fits
   n_shuffles: 10

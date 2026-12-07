@@ -1,0 +1,79 @@
+id: 2026-12-07-relset-set-models-01
+project: judge-interp
+description: >-
+  NEURAL SET PROBES vs the baselines: as 2026-11-20-relset-subject-intra-document-final-01 (selection corrupted_parents_intra_document, same probe and final-prompt judge runs), plus per model two neural set probes on the member activation sequences (deep sets, set transformer; analysis/set_models.py). Regression checks: the sum probes must reproduce final-01 (Qwen 0.7416, Llama 0.7653 test AUROC). No bilinear probe.
+seed: 0
+params:
+  # every run must have judged these files (probes: the parents of the subsets; judges: the subsets)
+  train_subsets: data/vrdu/line/train_subsets.json
+  test_subsets: data/vrdu/line/test_subsets.json
+  train_parents: data/vrdu/line/train.json
+  test_parents: data/vrdu/line/test.json
+  # corrupted_parents = every row of a corrupted parent, none of a clean parent, randomly balanced valid / invalid per (error type, field set) (seeded by `seed`), for the train and the test subsets; see analysis/relation_set_detection.py, params.selection
+  selection: corrupted_parents_intra_document
+  models:
+    - {label: qwen7b_l24, train_run_id: 2026-11-10-qwen7b-relsubject-line-train-01, test_run_id: 2026-11-10-qwen7b-relsubject-line-test-01, layer: 24}
+    - {label: llama8b_l28, train_run_id: 2026-11-10-llama8b-relsubject-line-train-01, test_run_id: 2026-11-10-llama8b-relsubject-line-test-01, layer: 28}
+  # judge: clef | jev; kind: conditional | oneshot
+  judges:
+    - {label: clef, judge: clef, kind: conditional, run_id: 2026-11-19-clef-subject-pack10-test-01}
+    - {label: jev, judge: jev, kind: conditional, run_id: 2026-11-19-jev-subject-pack10-test-01}
+  # also probed, for comparison: last = the member shown last; context = the sum of the other members.
+  # Each is another fit on the ~172k train subsets, so none by default.
+  ablations: []
+  # hidden rows (identical prompt prefixes to their twin's) may differ by at most this relative norm: bf16 noise
+  # reached 0.13-0.14 on the -06 full runs (Qwen L24, Llama L28); the same fields from another record differ by a median 1.3
+  prefix_match_rtol: 0.25
+  # logistic regression (lbfgs; ConvergenceWarning is an error); lr_C is the INVERSE regularisation strength
+  lr_C: 0.01
+  lr_max_iter: 5000
+  lr_tol: 0.0001
+  decision_threshold: 0.5
+  ci_level: 0.95
+  # calibration figures and tables (analysis/calibration_report.py): intervals over n_boot document resamples;
+  # the control report (control_calibration_*) uses the same settings; n_boot is also the number of resamples
+  # of the ablations' paired AUROC differences
+  report:
+    n_boot: 2000
+    # label -> name in the table / legend; the order is the row and legend order and fixes the tab10 colours
+    methods: {qwen7b_l24: qwen, llama8b_l28: llama, clef: clef, jev: jev,
+              qwen7b_l24_deepsets: qwen-ds, llama8b_l28_deepsets: llama-ds, qwen7b_l24_settf: qwen-st, llama8b_l28_settf: llama-st}
+    error_type_names: {intra_document: Intra-document}
+    font: Nimbus Roman
+    white_frac: 0.35   # tab10 colours mixed with this share of white
+    mesh_pts: 101
+    alpha_floor: 0.15   # curve and band opacity where there are (almost) no predictions; opacity rises linearly with density to 1
+    band_alpha: 0.35   # extra opacity factor of the bands
+    alpha_levels: 12   # the density fade is drawn in this many opacity steps (one polyline per run of equal opacity)
+    shuffled_auroc_tolerance: 0.05   # the shuffled-label baseline's AUROC must be within this of 0.5
+    figsize: [3.0, 3.0]
+  bilinear: null   # low-rank bilinear pair probe (analysis/bilinear_pairs.py): off in this comparison
+  # neural set probes (analysis/set_models.py): null = off. Deep sets and a set transformer on the sequence of member activations
+  # (projected on the top pca_dim principal directions of the train members), trained on the same train rows as the sum probe.
+  # Fold 0 of val_folds document-grouped folds of the train rows is the validation set: early stopping (patience epochs on its log
+  # loss) and the choice among the hidden x weight_decay grid; the kept model is fitted on the other folds only (no refit).
+  set_models:
+    pca_dim: 128
+    device: cpu   # analysis jobs have no GPU; anything else is refused
+    val_folds: 5
+    batch_size: 256
+    max_epochs: 200
+    patience: 15
+    lr: 0.001   # AdamW
+    n_train_label_shuffles: 3   # per architecture and model, each a full fit with the selected hyperparameters
+    linear_ablation: true   # deep sets without the nonlinearity (= logistic regression on the summed projected members), metrics only
+    invariance_atol: 0.0001   # max |logit change| allowed under member reversal / extra padding (float32 reassociation only)
+    deepsets: {hidden: [128, 256], weight_decay: [0.0001, 0.01], dropout: 0.1}
+    settf: {hidden: [64, 128], weight_decay: [0.0001, 0.01], dropout: 0.1, heads: 4, blocks: 2}
+  run_controls: true
+  # probes only, TRAINING-label shuffle control (leakage check): the test AUROC is averaged over n_train_label_shuffles
+  # probes, each refit on permuted TRAIN labels and scored on the real test labels; it must be within the tolerance of 0.5
+  n_train_label_shuffles: 10
+  train_label_shuffle_auroc_tolerance: 0.05
+  # restrict each LM split to its first N documents (null = all)
+  max_docs: null
+  # -- experiments/submit.sh --analysis resources (CPU only; PLACEHOLDERS until a tiny run sizes them: ~172k x hidden float32 train features per model, upcast copies in sklearn) --
+  omp: 16
+  # BLAS threads, below omp: jobs at thread_cap == omp were SIGKILLed on a compute node
+  thread_cap: 8
+  walltime: "24:00:00"   # ~40 neural fits (grid, determinism refit, shuffles, linear ablation) x 2 models; smoke: 2m21s at 20 docs on 1 core

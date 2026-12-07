@@ -53,6 +53,7 @@ params:
     shuffled_auroc_tolerance: 0.3   # SMOKE only: few pairs at max_docs 20, a random-label AUROC has a wide spread
     figsize: [3.0, 3.0]
   bilinear: null   # low-rank bilinear pair probe (analysis/bilinear_pairs.py): null = off, else its settings
+  set_models: null   # neural set probes (analysis/set_models.py): null = off
   run_controls: true
   # probes only, TRAINING-label shuffle control (leakage check): the test AUROC is averaged over n_train_label_shuffles
   # probes, each refit on permuted TRAIN labels and scored on the real test labels; it must be within the tolerance of 0.5

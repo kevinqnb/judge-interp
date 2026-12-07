@@ -55,6 +55,7 @@ params:
     max_iter: 5000
     tol: 0.00001
     platt_C: 1.0
+  set_models: null   # neural set probes (analysis/set_models.py): null = off
   run_controls: true
   # probes only, TRAINING-label shuffle control (leakage check): the test AUROC is averaged over n_train_label_shuffles
   # probes, each refit on permuted TRAIN labels and scored on the real test labels; it must be within the tolerance of 0.5
