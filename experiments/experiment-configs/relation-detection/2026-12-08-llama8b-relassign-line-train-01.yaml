@@ -1,0 +1,39 @@
+id: 2026-12-08-llama8b-relassign-line-train-01
+project: judge-interp
+task: relation_detection
+description: >-
+  ENTITY-ASSIGNMENT INSTRUCTIONS rerun of 2026-11-10-llama8b-relsubject-line-train-01: identical rows, params and resources; only the prompt differs. Each entity line is numbered `(n) field: value` and the instructions ask the judge to assign every entity independently to the parent data record(s) it belongs to in the document (answer `(n) <record>; <record>` or `none`; never generated). Motivation: corrupted entities shifted the scores of relset subsets that did not contain them; compare relation_set_detection on these runs with 2026-11-10-llama8b-relsubject-* for the effect. Line dataset, -07 full-length minimal pairs (4 cells: intra_document k1-k3, cross_item k2), train split, Llama-3.1-8B-Instruct: representations read at each non-null entity's closing quote at the layers below, labelled per entity from field_errors.
+  Efficiency is measured on every run (artifacts/efficiency.json, efficiency_*.npz, flat eff_* keys in metrics.json).
+  Expected: n_prompts = 10000; one read token id; same row set as 2026-11-10-llama8b-relsubject-line-train-01.
+seed: 0
+params:
+  data_root: data
+  model: meta-llama/Llama-3.1-8B-Instruct
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  split: train
+  # 32 blocks: 0 = token embedding (identical for every entity -> null control), 32 = post-final-norm.
+  layers: [0, 8, 16, 24, 28, "last"]
+  dtype: bfloat16
+  device: cuda
+  context_token_limit: 28000
+  verify_read_point: true
+  prefix_cache: true
+  prefix_cache_check_n: 4
+  prefix_cache_rtol: 0.1
+  error_types: [intra_document, cross_item]
+  # Every row: null = all rows of the stratum ("valid" + error types, or the 4 cells of the -07 paired dataset).
+  rows_per_stratum:
+    intra_document:k3: null
+    intra_document:k2: null
+    intra_document:k1: null
+    cross_item:k2: null
+
+  # -- experiments/submit.sh resources --
+  # gpu_type is pinned to L40S for every run in this group so runtimes are comparable across
+  # models and Clef; walltime is ~2x the tiny-test estimate (2026-10-25-*-tiny-0*: ~0.5 s/prompt
+  # for the representation models, 0.7-1.2 s/record for Clef). Shards resume if a job is killed.
+  gpu_type: L40S
+  gpu_memory: 48G
+  gpu_c: 8.9
+  omp: 8
+  walltime: "04:00:00"
