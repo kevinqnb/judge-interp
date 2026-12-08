@@ -822,3 +822,20 @@ def test_set_models_end_to_end_on_planted_pairs(tmp_path, monkeypatch):
     a, b = np.load(runs / "s1" / "artifacts" / "m_set_test_predictions.npz"), np.load(runs / "s2" / "artifacts" / "m_set_test_predictions.npz")
     assert sorted(a.files) == ["label_valid", "prob_valid_deepsets", "prob_valid_deepsets_linear", "prob_valid_settf", "subset_id"]
     assert all(np.array_equal(a[k], b[k]) for k in a.files)
+
+
+def test_set_models_without_pca_runs_end_to_end_on_planted_pairs(tmp_path, monkeypatch):
+    """``pca_dim`` null (raw, centred, scaled input). PREDICTED BEFORE RUNNING: the planted rule is a pair interaction in a few
+    directions of an 8-dim-or-less space, so the raw input carries it as well as the PCA does: the set transformer still beats
+    0.9 and the same controls hold; the metrics report the raw feature dimension, ``set_pca_applied`` 0, and the saved
+    model has no ``pca_comps``."""
+    runs, p = _planted_setup(tmp_path, monkeypatch)
+    methods = {"m": "sum", "m_deepsets": "ds", "m_settf": "st"}
+    p = {**p, "bilinear": None, "set_models": {**SET_CFG, "pca_dim": None}, "report": {**p["report"], "methods": methods}}
+    m = rs.run({"id": "s3", "seed": 0, "params": p}, runs)
+    assert m["m_set_pca_applied"] == 0.0 and m["m_set_pca_dim"] > 0
+    assert m["m_settf_test_auroc"] > 0.9, m["m_settf_test_auroc"]
+    for a in ("deepsets", "settf"):
+        assert m[f"m_{a}_control_seed_determinism"] == 1.0 and abs(m[f"m_{a}_control_train_label_shuffle_auroc"] - 0.5) < 0.2
+    z = np.load(runs / "s3" / "artifacts" / "m_settf_model.npz")
+    assert "pca_comps" not in z.files and "pca_mean" in z.files and "pca_scale" in z.files

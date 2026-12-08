@@ -2,7 +2,7 @@
 
 A subset of m members is the sequence of its members' activations (shown order), each projected to ``pca_dim`` by the
 top principal directions of the TRAIN member activations (``bilinear_pairs.fit_pca``; unsupervised, labels never enter
-it). Two architectures, both permutation-invariant in the members and blind to padding:
+it). ``pca_dim`` null = no projection: the raw activations, centred on the train members and divided by one scalar. Two architectures, both permutation-invariant in the members and blind to padding:
 
   ``deepsets``  (Zaheer et al. 2017)  logit = rho( sum_i phi(x_i) ),  phi / rho MLPs of width ``hidden``. phi's
                 outputs are masked BEFORE the sum: phi(0) != 0, so an unmasked padded slot would leak the batch's
@@ -126,9 +126,11 @@ def gather(z: torch.Tensor, idx: np.ndarray) -> tuple[torch.Tensor, torch.Tensor
 
 
 def project(xs: np.ndarray, pca: tuple) -> torch.Tensor:
-    """Span activations in the PCA basis ``(mean, comps, scale)`` as a float32 tensor."""
+    """Span activations in the PCA basis ``(mean, comps, scale)`` as a float32 tensor; ``comps`` None (``fit_pca`` with
+    ``k`` None): the raw activations, centred and divided by ``scale``."""
     mean, comps, scale = pca
-    zp = ((xs.astype(np.float64) - mean) @ comps / scale).astype(np.float32)
+    xc = xs.astype(np.float64) - mean
+    zp = ((xc if comps is None else xc @ comps) / scale).astype(np.float32)
     assert np.isfinite(zp).all()
     return torch.from_numpy(zp)
 
@@ -210,9 +212,18 @@ def split_fit_val(docs: np.ndarray, n_folds: int, seed: int) -> np.ndarray:
     return val
 
 
-def fit_pca(xs: np.ndarray, rows: list[np.ndarray], k: int) -> tuple:
-    """``bilinear_pairs.fit_pca`` on the distinct member spans of the given (train) rows."""
-    return bp.fit_pca(xs[np.unique(np.concatenate(rows))], k)
+def fit_pca(xs: np.ndarray, rows: list[np.ndarray], k: int | None) -> tuple:
+    """``bilinear_pairs.fit_pca`` on the distinct member spans of the given (train) rows. ``k`` None = NO projection:
+    ``(mean, None, scale)`` with ``scale`` = sqrt(mean per-dimension variance), the same single scalar as the PCA's
+    (not a per-dimension standardisation)."""
+    x = xs[np.unique(np.concatenate(rows))]
+    if k is not None:
+        return bp.fit_pca(x, k)
+    assert x.ndim == 2 and len(x) > 1, x.shape
+    x64 = x.astype(np.float64)
+    scale = float(np.sqrt(x64.var(axis=0).mean()))
+    assert scale > 0 and np.isfinite(scale)
+    return x64.mean(axis=0), None, scale
 
 
 def grid(arch: str, cfg: dict) -> list[dict]:

@@ -28,7 +28,7 @@ All methods are also scored on the size-2 rows alone (``<label>_pairs_*``, ``pai
 sensitivity to the member order is reported (``swap_*``).
 
 Neural set probes (``params.set_models``, null = off; ``analysis/set_models.py``): per model, deep sets and a set
-transformer on the sequence of the members' activations (PCA-projected on the train members), trained on the same train
+transformer on the sequence of the members' activations (PCA-projected on the train members; ``set_models.pca_dim`` null = raw), trained on the same train
 rows as the ``sum`` probe, early-stopped on a held-out fold of train documents: two more methods ``<label>_deepsets``,
 ``<label>_settf``. Controls: member reversal and extra padding leave the logits unchanged (asserted), and (``run_controls``)
 the train-label shuffle and seed determinism; ablation (``linear_ablation``): deep sets with no nonlinearity, i.e. a
@@ -797,7 +797,7 @@ def run_set_models(label: str, p: dict, seed: int, tr: dict, te: dict, y_tr: np.
     val = sm.split_fit_val(docs_tr, cfg["val_folds"], seed)
     bs, atol, y_te = cfg["batch_size"], cfg["invariance_atol"], ev["y"]
     sigmoid = lambda z: 1.0 / (1.0 + np.exp(-z))
-    m: dict[str, float] = {"set_pca_dim": cfg["pca_dim"], "set_n_fit": int((~val).sum()), "set_n_val": int(val.sum()),
+    m: dict[str, float] = {"set_pca_dim": z_tr.shape[1], "set_pca_applied": float(cfg["pca_dim"] is not None), "set_n_fit": int((~val).sum()), "set_n_val": int(val.sum()),
                            "set_n_val_docs": len(set(docs_tr[val].tolist()))}
     probs = {}
     for arch in SET_ARCHS:
@@ -830,7 +830,8 @@ def run_set_models(label: str, p: dict, seed: int, tr: dict, te: dict, y_tr: np.
             m[f"{arch}_control_train_label_shuffle_auroc"], m[f"{arch}_control_train_label_shuffle_auroc_std"] = float(np.mean(shuf)), float(np.std(shuf))
             assert abs(np.mean(shuf) - 0.5) <= p["train_label_shuffle_auroc_tolerance"], (
                 f"{label}_{arch}: mean test AUROC of set probes trained on shuffled TRAIN labels {np.mean(shuf):.4f} is not ~0.5 -- something leaks")
-        np.savez_compressed(art_dir / f"{label}_{arch}_model.npz", pca_mean=pca[0], pca_comps=pca[1], pca_scale=np.float64(pca[2]),
+        np.savez_compressed(art_dir / f"{label}_{arch}_model.npz", pca_mean=pca[0], pca_scale=np.float64(pca[2]),
+                            **({} if pca[1] is None else {"pca_comps": pca[1]}),   # no comps saved for the raw input (pca_dim null)
                             hp_hidden=hp["hidden"], hp_weight_decay=hp["weight_decay"], seed=seed,
                             **{f"state.{k}": v for k, v in sm.state_arrays(model).items()})
     extra = {}

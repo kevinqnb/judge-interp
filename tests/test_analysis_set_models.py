@@ -129,3 +129,30 @@ def test_grid_and_refusals():
         sm.grid("deepsets", {"deepsets": {"hidden": [8], "weight_decay": [0.0]}})
     with pytest.raises(AssertionError, match="cpu"):
         sm.set_determinism("cuda")
+
+
+def test_fit_pca_none_is_centred_and_scaled_raw_input_hand_worked():
+    """k None: no rotation. Spans 0..2 are members (span 3 is not, so it must not enter the mean or the scale)."""
+    xs = np.array([[1.0, 10.0], [3.0, 10.0], [5.0, 40.0], [1000.0, -1000.0]])
+    rows = [np.array([0, 1]), np.array([1, 2])]
+    mean, comps, scale = sm.fit_pca(xs, rows, None)
+    assert comps is None and mean.tolist() == [3.0, 20.0]
+    # per-dim variances over the three member spans: dim 0 = (4+0+4)/3, dim 1 = (100+100+400)/3; scale = sqrt(mean of the two)
+    assert scale == pytest.approx(np.sqrt((8 / 3 + 200) / 2))
+    z = sm.project(xs[:3], (mean, comps, scale))
+    assert z.shape == (3, 2) and z.dtype == torch.float32
+    assert np.allclose(z.numpy(), (xs[:3] - mean) / scale)
+    assert np.allclose(z.numpy().mean(axis=0), 0.0, atol=1e-6)
+    with pytest.raises(AssertionError):   # a projection wider than the data is still refused
+        sm.fit_pca(xs, rows, 5)
+
+
+def test_full_rank_pca_and_raw_input_have_the_same_geometry():
+    """A full-rank PCA is a rotation (+ the same scalar), so pairwise distances and norms equal the raw input's."""
+    rng = np.random.default_rng(0)
+    xs = rng.normal(size=(50, 4)) * np.array([5.0, 1.0, 0.1, 0.01])
+    rows = [np.arange(50)]
+    zr = sm.project(xs, sm.fit_pca(xs, rows, None)).numpy()
+    zp = sm.project(xs, sm.fit_pca(xs, rows, 4)).numpy()
+    assert np.allclose(np.linalg.norm(zr, axis=1), np.linalg.norm(zp, axis=1), atol=1e-4)
+    assert np.allclose(zr @ zr.T, zp @ zp.T, atol=1e-3)
