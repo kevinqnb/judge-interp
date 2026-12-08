@@ -23,10 +23,9 @@ def _params(**kw):
 
 
 def test_instructions_share_the_header_and_replace_the_verdict():
-    g, d = rg.build_instructions(LINE), rd.build_instructions(LINE)
-    shared = d[: d.index("A subject is")]
-    assert shared == rd._PREAMBLE.format(record_description=LINE.record_description, context_description=LINE.context_description,
-                                         types="\n".join(f"- {f}: {LINE.field_descriptions[f]}" for f in LINE.fields))
+    g = rg.build_instructions(LINE)
+    shared = rd._PREAMBLE.format(record_description=LINE.record_description, context_description=LINE.context_description,
+                                 types="\n".join(f"- {f}: {LINE.field_descriptions[f]}" for f in LINE.fields))
     assert g.startswith(shared) and "- channel:" in g and "The document may describe many similar items" in g
     assert "related: true" not in g and "Do not judge entities one by one" not in g
     assert "first group where it is related to all of the entities" in g
@@ -40,7 +39,10 @@ def test_items_are_the_detection_items_of_the_requested_documents_with_new_instr
     assert {it["document_id"] for it in got} == {"doc-a"}
     for a, b in zip(got, ref):
         assert a["instructions"] == rg.build_instructions(LINE) != b["instructions"]
-        assert {k: v for k, v in a.items() if k != "instructions"} == {k: v for k, v in b.items() if k != "instructions"}
+        # grouping keeps the unnumbered `field: value` rendering; detection numbers the entities, so query and span offsets differ
+        assert {k: v for k, v in a.items() if k not in ("instructions", "query", "spans")} == {k: v for k, v in b.items() if k not in ("instructions", "query", "spans")}
+        assert b["query"] == "".join(f"({i}) {l}\n" for i, l in enumerate(a["query"].splitlines(), start=1))
+        assert [{k: v for k, v in x.items() if k not in ("char_start", "char_end")} for x in a["spans"]] == [{k: v for k, v in x.items() if k not in ("char_start", "char_end")} for x in b["spans"]]
 
 
 def test_document_ids_are_validated():

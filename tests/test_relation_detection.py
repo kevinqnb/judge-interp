@@ -55,7 +55,7 @@ def _by(items, cell, valid, doc="doc-a"):
 
 
 def test_render_row_hand_worked():
-    out = rr.render_row(_row("intra_document:k2", True), LINE)
+    out = rr.render_row(_row("intra_document:k2", True), LINE, False)
     assert out["text"] == (
         'channel: "7 "\nprogram_desc: "Movie "\nprogram_start_date: "01/05/20 "\n'
         'program_end_date: "01/10/20 "\nsub_amount: "$100.00 "\n'
@@ -69,31 +69,57 @@ def test_render_row_hand_worked():
     assert out["spans"][-1][2] == len(out["text"]) - 1  # last line terminated like the others
 
 
+def test_render_row_numbered_hand_worked():
+    r = _row("intra_document:k2", True)
+    plain = rr.render_row(r, LINE, False)
+    out = rr.render_row(r, LINE, True)
+    assert out["text"] == (
+        '(1) channel: "7 "\n(2) program_desc: "Movie "\n(3) program_start_date: "01/05/20 "\n'
+        '(4) program_end_date: "01/10/20 "\n(5) sub_amount: "$100.00 "\n'
+    )
+    # `(1) channel: "7 "`: prefix `(1) ` is 4 chars, so the closing quote of line 1 is at 12 + 4
+    assert out["spans"][0] == ("channel", 16, 17)
+    assert [f for f, _, _ in out["spans"]] == [f for f, _, _ in plain["spans"]]
+    for _, a, b in out["spans"]:
+        assert out["text"][a:b] == '"' and out["text"][a - 1] == " " and out["text"][b] == "\n"
+    assert out["text"].count("\n") == plain["text"].count("\n") == len(LINE_FIELDS)
+
+
+def test_build_items_renders_numbered_entities():
+    items = rr.build_items(LINE, _params(), 0, REPO_ROOT)
+    for it in items:
+        lines = it["query"].splitlines()
+        assert [l.split(")")[0] for l in lines] == [f"({i}" for i in range(1, len(lines) + 1)]
+        assert [sp["field_position"] for sp in it["spans"]] == list(range(1, len(lines) + 1))
+        for sp in it["spans"]:
+            assert it["query"][sp["char_start"]:sp["char_end"]] == '"'
+
+
 def test_render_row_shows_the_fields_in_the_row_order():
     good, bad = _row("cross_item:k2", True), _row("cross_item:k2", False)
-    assert rr.render_row(good, LINE)["text"] == (
+    assert rr.render_row(good, LINE, False)["text"] == (
         'channel: "8 "\nprogram_desc: "News "\nprogram_start_date: "01/21/20 "\nprogram_end_date: "01/31/20 "\n'
         'sub_amount: "$400.00 "\n')
-    assert rr.render_row(bad, LINE)["text"] == (
+    assert rr.render_row(bad, LINE, False)["text"] == (
         'channel: "$400.00 "\nprogram_desc: "News "\nprogram_start_date: "01/21/20 "\nprogram_end_date: "01/31/20 "\n'
         'sub_amount: "8 "\n')
     shuffled = copy.deepcopy(bad)   # the renderer follows the row's own `fields` order
     shuffled["fields"] = ["sub_amount", "channel", "program_end_date", "program_desc", "program_start_date"]
-    assert [f for f, _, _ in rr.render_row(shuffled, LINE)["spans"]] == shuffled["fields"]
+    assert [f for f, _, _ in rr.render_row(shuffled, LINE, False)["spans"]] == shuffled["fields"]
     wrong = copy.deepcopy(good)
     wrong["fields"] = ["channel", "sub_amount"]   # not exactly the non-null fields
     with pytest.raises(AssertionError, match="non-null fields"):
-        rr.render_row(wrong, LINE)
+        rr.render_row(wrong, LINE, False)
 
 
 def test_render_row_hidden_fields_have_no_span_and_escaped_quote():
     r = copy.deepcopy(_row("intra_document:k1", True))   # li1: program_desc is null, so it is not shown
-    out = rr.render_row(r, LINE)
+    out = rr.render_row(r, LINE, False)
     assert out["text"] == ('channel: "8 "\nprogram_start_date: "01/11/20 "\nprogram_end_date: "01/20/20 "\n'
                            'sub_amount: "$250.00 "\n')
     assert [f for f, _, _ in out["spans"]] == ["channel", "program_start_date", "program_end_date", "sub_amount"]
     r["channel"] = 'Say "hi"'
-    out = rr.render_row(r, LINE)
+    out = rr.render_row(r, LINE, False)
     f, a, b = out["spans"][0]
     assert out["text"].splitlines()[0] == 'channel: "Say \\"hi\\" "'
     assert out["text"][a - 3:b] == '\\" "'  # escaped quote, pad space, then the closing quote
@@ -101,7 +127,7 @@ def test_render_row_hidden_fields_have_no_span_and_escaped_quote():
 
 def test_render_row_differs_from_render_query_only_by_padding():
     for r in _rows():
-        text = rr.render_row(r, LINE)["text"]
+        text = rr.render_row(r, LINE, False)["text"]
         assert text.endswith("\n") and not text.endswith("\n\n")
         plain = [ln[:-2] + '"' if ln.endswith(' "') else ln for ln in text[:-1].split("\n")]
         assert "\n".join(plain) == render_query(r, LINE)
@@ -199,22 +225,25 @@ def test_pairs_are_drawn_and_filtered_whole():
 
 
 
-def test_instructions_are_relational_and_name_only_line_fields():
+def test_instructions_assign_each_entity_to_its_parent_records_independently():
     text = rr.build_instructions(LINE)
     for f in LINE_FIELDS:
         assert f"- {f}:" in text
     for f in ("advertiser", "agency", "gross_amount", "flight_from"):
         assert f"- {f}:" not in text
-    assert "share a common subject" in text and "A subject is often implicit" in text and "This is the only criterion" in text
-    assert "link each entity to the subject" in text
-    # one criterion, dataset-independent wording: no type-check paragraph, nothing VRDU-specific outside the spec's own phrases
-    assert "The field names are part of the relation" not in text and "wrong field" not in text and "same single item" not in text
-    task = text[text.index("A subject is"):]
-    assert not any(w in task.lower() for w in ("line item", "spot", "order", "broadcast", "ocr"))
-    assert "related: true" in text and "related: false" in text
-    assert "<field>" not in text  # one verdict for the record, not one per field
+    assert "assign each given entity to all of the data records it belongs to" in text
+    assert "Evaluate each entity independently" in text and "may come from other data records" in text
+    assert "`(entity number) <record>; <record>`" in text and text.endswith("(1) <record>; <record>\n(2) <record>\n(3) none")
+    assert "in the form `(entity number) field: value`" in text
+    # the answer is keyed by entity number, with no whole-record verdict
+    assert "related:" not in text and "common subject" not in text 
+    assert LINE.record_description in text and LINE.context_description in text
+    # dataset-independent wording: VRDU phrases only via the spec's own descriptions
+    generic = text[text.index("A data record holds"):]
+    assert not any(w in generic.lower() for w in ("line item", "spot", "purchase order", "broadcast", "ocr"))
     assert "padding space" in text and "closing quote" in text and "newline" in text
     assert "{" not in text and "}" not in text  # no format placeholder left unfilled
+    assert "## CONTEXT:\n" not in text and "## EXTRACTED RECORD:\n" not in text  # sections are added by the prompt template
 
 
 def test_context_token_limit_needs_tokenizer():

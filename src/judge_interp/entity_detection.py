@@ -85,7 +85,7 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
     See ``row_detection.build_items``; ``tokenizer`` must be given if and only if
     ``params["context_token_limit"]`` is not ``None``.
     """
-    return _build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec))
+    return _build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec), numbered=False)
 
 
 class EntityDetectionLM(RowDetectionLM):

@@ -1,11 +1,10 @@
 """Relation detection: hidden states read at each entity's closing quote, one prompt per row.
 
 Same pipeline as ``entity_detection``, with different instructions. ``build_instructions``
-asks the judge one thing: whether the non-null fields of one row share a common subject, i.e. whether somewhere in
-the document all the values are used together to describe one and the same subject (for VRDU, one line item of the
-order). The wording is dataset-independent and defines a subject abstractly, since it is often implicit. The judge gives one verdict on the record as a
-whole, not one per entity; representations are still collected at every entity's closing
-quote and labelled per entity. Only datasets whose spec has ``supports_relation`` are
+asks the judge to classify each entity of one row by the data record(s) of the document it belongs to (for VRDU,
+the line items of the order), evaluating each entity independently of the others. The wording is dataset-independent
+and defines a data record abstractly, since it is often implicit. The answer (one line per entity, keyed by entity number)
+is never generated; representations are collected at every entity's closing quote and labelled per entity. Only datasets whose spec has ``supports_relation`` are
 accepted.
 
 Item building, rendering, the model-side read-out, label checks and metrics are shared with
@@ -34,28 +33,40 @@ from judge_interp.row_detection import build_items as _build_items
 from judge_interp.row_detection import run_rows
 
 
-# Role, inputs and field list: shared with ``relation_grouping``, which appends its own task.
+# Role, inputs and field list of ``relation_grouping`` (which appends its own task); not used by ``build_instructions`` here.
 _PREAMBLE = """You are validating the relationships between entities extracted from a document by an information-extraction pipeline. The entities are the values of one record: {record_description}.
 
 You are given:
 1) In ## CONTEXT: the full {context_description}.
-2) In ## EXTRACTED RECORD: the extracted record. It has one line per extracted field, in the form `field: value`, each line ending with a newline. A value is a JSON string in double quotes. Fields that were not extracted are not listed. Each string value is followed by one space before its closing quote; that padding space is not part of the value. The closing quote and the newline after it end the entity.
+2) In ## EXTRACTED RECORD: the extracted record. It has one line per extracted field, in the form `(entity number) field: value`, each line ending with a newline. A value is a JSON string in double quotes. Fields that were not extracted are not listed. Each string value is followed by one space before its closing quote; that padding space is not part of the value. The closing quote and the newline after it end the entity.
 
 The fields that may appear are:
 {types}
 
 """
 
-# The task: one criterion (a common subject), worded without reference to any dataset.
-_TASK = """A subject is one specific thing that the document describes with several values together: for example one transaction, one event, one person, or one entry of a list. A subject is often implicit: the document may never name or number it, and it may exist only as a grouping of values, such as the cells of one table row, the lines of one form entry, or the details that a passage of free text gives about one thing. A document may describe many subjects of the same kind, and the same value may be used for more than one of them.
+# Entity assignment: each entity is assigned independently to the parent record(s) it belongs to in the document.
+# Standalone (not ``_PREAMBLE``): entities are not assumed to come from one record of the document.
+_HEADER = """You are classifying entities extracted from a document by an information-extraction pipeline. Each entity is a value of a data record of this kind: {record_description}. The document may contain many such records. Your job is to assign each given entity to all of the data records it belongs to.
 
-A valid record is one whose entities share a common subject: somewhere in the document, all of its values are used together to describe one and the same subject, each as the field it is listed under. If no single subject is described by all of the values, the record is not valid, even though every value may be a genuine value of the document. This is the only criterion.
+You are given:
+1) In ## CONTEXT: the full {context_description}.
+2) In ## EXTRACTED RECORD: the extracted entities. It has one line per extracted entity, in the form `(entity number) field: value`, each line ending with a newline. A value is a JSON string in double quotes. Fields that were not extracted are not listed. Each string value is followed by one space before its closing quote; that padding space is not part of the value. The closing quote and the newline after it end the entity.
 
-To decide, it helps to link each entity to the subject (or subjects) it describes in the document, and then to check whether one subject is common to all of them. Judge only against the context; do not use outside knowledge about the entities involved. Give one verdict for the whole record.
+The fields that may appear are:
+{types}
 
-Answer with exactly one line: `related: true` if all the entities of the record share a common subject, or `related: false` if they do not."""
+A data record holds at most one value for each field. A data record is often implicit: the document may never name or number it, and it may exist only as a grouping of values, such as the cells of one table row, the lines of one form entry, or the details that a passage of free text gives about one thing. The values of a data record are held together by connections in the document: structural delimiters (as in a table), context-specific phrasing, or other semantic clues. Your task may therefore first involve detecting the distinct data records of the document through these connections, and then assigning the entities to them.
 
-_HEADER = _PREAMBLE + _TASK
+An entity belongs to a data record if the document uses the entity's value, as the field it is listed under, within that record. Judge only against the context; do not use outside knowledge about the entities involved. The same value may be used in several data records, so an entity can belong to several of them. An entity that belongs to no data record of the document belongs to none.
+
+Evaluate each entity independently, from the document alone. The other entities in the list do not indicate the data records of the current entity: they may come from other data records, and you must not assume that entities listed together belong together.
+
+Answer with exactly one line per entity, in the order listed, in the form `(entity number) <record>; <record>`. Identify a data record by where it appears in the document (such as its row or entry) or by its distinguishing values. Separate the records of an entity with semicolons, and write `none` for an entity that belongs to no data record. For example:
+
+(1) <record>; <record>
+(2) <record>
+(3) none"""
 
 
 def build_instructions(spec: DatasetSpec) -> str:
@@ -87,7 +98,7 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
         ValueError: ``spec`` does not support the relation tasks, or as in
             ``row_detection.build_items``.
     """
-    return _build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec))
+    return _build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec), numbered=True)
 
 
 class RelationDetectionLM(RowDetectionLM):

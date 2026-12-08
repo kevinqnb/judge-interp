@@ -51,7 +51,7 @@ def _params(dataset, **kw):
 
 def test_render_row_hand_worked():
     r = _rows("main")[0]  # M1
-    out = er.render_row(r, MAIN)
+    out = er.render_row(r, MAIN, False)
     assert out["text"] == (
         'advertiser: "Acme "\nproperty: "WAAA "\ntv_address: "1 Main St\\nBoston "\n'
         'product: "Race 1 "\ncontract_num: "111 "\nflight_from: "01/01/20 "\nflight_to: "01/31/20 "\n'
@@ -73,7 +73,7 @@ def test_render_row_hand_worked():
 def test_render_row_escaped_inner_quote():
     r = copy.deepcopy(_rows("line")[0])
     r["program_desc"] = 'Say "hi"'
-    out = er.render_row(r, LINE)
+    out = er.render_row(r, LINE, False)
     f, a, b = out["spans"][1]
     assert f == "program_desc"
     assert out["text"].splitlines()[1] == 'program_desc: "Say \\"hi\\" "'
@@ -83,7 +83,7 @@ def test_render_row_escaped_inner_quote():
 def test_render_row_differs_from_render_query_only_by_padding():
     for ds in ("main", "line"):
         for r in _rows(ds):
-            text = er.render_row(r, SPECS[ds])["text"]
+            text = er.render_row(r, SPECS[ds], False)["text"]
             assert text.endswith("\n") and not text.endswith("\n\n")
             plain = [ln[:-2] + '"' if ln.endswith(' "') else ln for ln in text[:-1].split("\n")]
             assert "\n".join(plain) == render_query(r, SPECS[ds])

@@ -159,15 +159,17 @@ def _source_columns(entry: dict | None) -> dict:
 # Rendering
 
 
-def render_row(row: dict, spec: DatasetSpec) -> dict:
+def render_row(row: dict, spec: DatasetSpec, numbered: bool) -> dict:
     """Render a row as the query text and locate each entity's closing quote.
 
     The text equals ``prompts.render_query`` (non-null fields only) with one pad space
-    before each value's closing quote and a trailing newline (asserted line by line).
+    before each value's closing quote and a trailing newline (asserted line by line). If
+    ``numbered``, each line is also prefixed ``(n) `` with n the 1-based position among the shown fields.
 
     Args:
         row: a dataset row; every field of ``spec`` must be a ``str`` or ``None``.
         spec: the dataset.
+        numbered: prefix each line with its entity number.
 
     Returns:
         ``{"text": str, "spans": [(field, char_start, char_end), ...]}``: one span per
@@ -178,10 +180,10 @@ def render_row(row: dict, spec: DatasetSpec) -> dict:
     spans: list[tuple[str, int, int]] = []
     offset = 0
     shown = shown_fields(row, spec)
-    for f in shown:
+    for n, f in enumerate(shown, start=1):
         v = row[f]
         assert isinstance(v, str), f"{f}: non-str value {v!r}"
-        prefix = f"{f}: "
+        prefix = f"({n}) {f}: " if numbered else f"{f}: "
         encoded = json.dumps(v)[:-1] + _PAD + '"'
         lines.append(prefix + encoded)
         close = offset + len(prefix) + len(encoded) - 1
@@ -192,8 +194,8 @@ def render_row(row: dict, spec: DatasetSpec) -> dict:
 
     base = render_query(row, spec).split("\n")
     assert len(base) == len(lines), "render_row diverged from prompts.render_query"
-    for f, b, mine in zip(shown, base, lines):
-        assert mine == b[:-1] + _PAD + '"', f"{f}: render_row diverged from prompts.render_query"
+    for n, (f, b, mine) in enumerate(zip(shown, base, lines), start=1):
+        assert mine == (f"({n}) " if numbered else "") + b[:-1] + _PAD + '"', f"{f}: render_row diverged from prompts.render_query"
     for f, a, b in spans:
         assert text[a:b] == '"', f"{f}: span does not cover a closing quote"
     return {"text": text, "spans": spans}
@@ -276,7 +278,7 @@ def select_rows(rows: list[dict], spec: DatasetSpec, split: str, rows_per_stratu
     return sorted(chosen, key=lambda r: _sort_key(r, spec))
 
 
-def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tokenizer, instructions: str) -> list[dict]:
+def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tokenizer, instructions: str, numbered: bool) -> list[dict]:
     """Build one ``RowDetectionLM.collect_rows`` item per selected row.
 
     Args:
@@ -288,6 +290,7 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
         tokenizer: HF tokenizer used to enforce ``context_token_limit``; must be given
             (not ``None``) if and only if the limit is not ``None``.
         instructions: the ``## INSTRUCTIONS:`` text, identical for every item.
+        numbered: render each entity line with an ``(n) `` prefix (see ``render_row``).
 
     Returns:
         Items ordered by ``select_rows``: ``document_id``, ``row_ordinal`` (0-based
@@ -333,7 +336,7 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
             contexts[doc_id] = text
         j = ordinal.get(doc_id, 0)
         ordinal[doc_id] = j + 1
-        rendered = render_row(r, spec)
+        rendered = render_row(r, spec, numbered)
         spans = []
         target = r["patch_target"] if patched_file else None
         for pos, (f, c0, c1) in enumerate(rendered["spans"], start=1):
