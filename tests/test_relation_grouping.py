@@ -34,7 +34,7 @@ def test_instructions_share_the_header_and_replace_the_verdict():
 
 def test_items_are_the_detection_items_of_the_requested_documents_with_new_instructions():
     got = rg.build_items(LINE, _params(), 0, REPO_ROOT)
-    ref = [it for it in rd.build_items(LINE, _params(), 0, REPO_ROOT) if it["document_id"] == "doc-a"]
+    ref = [it for it in rd.build_items(LINE, {**_params(), "one_entity_per_prompt": False}, 0, REPO_ROOT) if it["document_id"] == "doc-a"]
     assert len(got) == len(ref) > 0
     assert {it["document_id"] for it in got} == {"doc-a"}
     for a, b in zip(got, ref):
@@ -55,4 +55,4 @@ def test_document_ids_are_validated():
 
 
 def test_task_params_add_document_ids():
-    assert rg.TASK_PARAMS["relation_grouping"] == (*rd.TASK_PARAMS["relation_detection"], "document_ids")
+    assert rg.TASK_PARAMS["relation_grouping"] == (*rd.ROW_PARAMS, "document_ids")

@@ -60,7 +60,9 @@ READ_FIELDS = ("all", "target_only")
 # Error types whose same-document sources record the swap partner (``exchanged_with``).
 _EXCHANGE_TYPES = ("cross_type", "cross_item")
 # Per-span columns the model side adds.
-_MODEL_KEYS = ("token_index", "token_id", "token_n_chars", "prompt_n_tokens")
+# ``prompt_ordinal``: the span's prompt within its row: 0 for every span of a row prompt, the entity's index
+# (0..n-1, in ``field_position`` order) when each entity has its own prompt (``one_entity_per_prompt``).
+_MODEL_KEYS = ("token_index", "token_id", "token_n_chars", "prompt_n_tokens", "prompt_ordinal")
 # Per-row measurements of ``judge_row`` (see ``efficiency``); stored in each shard as ``eff_<key>``.
 EFFICIENCY_KEYS = (
     "seconds_prompt", "seconds_trace", "seconds_readout", "seconds_cleanup",
@@ -278,7 +280,8 @@ def select_rows(rows: list[dict], spec: DatasetSpec, split: str, rows_per_stratu
     return sorted(chosen, key=lambda r: _sort_key(r, spec))
 
 
-def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tokenizer, instructions: str, numbered: bool) -> list[dict]:
+def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tokenizer, instructions: str, numbered: bool,
+                one_entity_per_prompt: bool) -> list[dict]:
     """Build one ``RowDetectionLM.collect_rows`` item per selected row.
 
     Args:
@@ -291,6 +294,9 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
             (not ``None``) if and only if the limit is not ``None``.
         instructions: the ``## INSTRUCTIONS:`` text, identical for every item.
         numbered: render each entity line with an ``(n) `` prefix (see ``render_row``).
+        one_entity_per_prompt: give every entity its own prompt. Each item then also has ``entity_queries``, one
+            query per span (the entity's own line, ``numbered`` must be False), and the span offsets are relative to
+            that query; ``query`` is the row's whole rendering, kept for reference and not judged.
 
     Returns:
         Items ordered by ``select_rows``: ``document_id``, ``row_ordinal`` (0-based
@@ -303,6 +309,8 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
         ValueError: tokenizer/limit mismatch, or a context
             longer than ``context_token_limit`` tokens.
     """
+    assert isinstance(one_entity_per_prompt, bool), f"one_entity_per_prompt must be a bool, got {one_entity_per_prompt!r}"
+    assert not (one_entity_per_prompt and numbered), "an entity alone in its prompt has no number: numbered must be False"
     data_root = repo_root / params["data_root"]
     split = params["split"]
     limit = params["context_token_limit"]
@@ -338,14 +346,24 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
         ordinal[doc_id] = j + 1
         rendered = render_row(r, spec, numbered)
         spans = []
+        entity_queries = []
         target = r["patch_target"] if patched_file else None
-        for pos, (f, c0, c1) in enumerate(rendered["spans"], start=1):
+        line_start = 0
+        lines = rendered["text"].split("\n")[:-1]
+        assert len(lines) == len(rendered["spans"]), "render_row: lines != spans"
+        for pos, ((f, c0, c1), line) in enumerate(zip(rendered["spans"], lines), start=1):
+            this_start = line_start
+            line_start += len(line) + 1
             if target is not None and read_fields == "target_only" and f != target:
                 continue
             entry = r["field_errors"][f]
+            if one_entity_per_prompt:
+                # the entity's own line (it ends with the newline that is part of the read token); offsets relative to it
+                assert rendered["text"][this_start:this_start + len(line)] == line and c0 - this_start < len(line)
+                entity_queries.append(line + "\n")
             spans.append({
-                "char_start": c0,
-                "char_end": c1,
+                "char_start": c0 - this_start if one_entity_per_prompt else c0,
+                "char_end": c1 - this_start if one_entity_per_prompt else c1,
                 "dataset": spec.name,
                 "row_ordinal": j,
                 "line_index": -1 if row_index(r, spec) is None else row_index(r, spec),
@@ -364,14 +382,20 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
             })
         assert spans, f"{doc_id!r}: row with no non-null field"
         assert target is None or any(sp["field"] == target for sp in spans), f"{doc_id!r}: no span for patch target {target!r}"
-        items.append({
+        item = {
             "document_id": doc_id,
             "row_ordinal": j,
             "instructions": instructions,
             "context": contexts[doc_id],
             "query": rendered["text"],
             "spans": spans,
-        })
+        }
+        if one_entity_per_prompt:
+            assert len(entity_queries) == len(spans)
+            for q, sp in zip(entity_queries, spans):
+                assert q[sp["char_start"]:sp["char_end"]] == '"' and q.endswith('"\n') and q.count("\n") == 1, q
+            item["entity_queries"] = entity_queries
+        items.append(item)
     assert len(items) == len(selected), "row count changed while building items"
     return items
 
@@ -620,10 +644,15 @@ class RowDetectionLM(RepresentationLM):
             it: an item from ``build_items``.
 
         Returns:
-            Hex digest over model name, ``prefix_cache``, instructions, context and query.
+            Hex digest over model name, ``prefix_cache``, instructions, context and query (an item with
+            ``entity_queries``: those, after a marker).
         """
         h = hashlib.sha256()
-        for part in (self.model_name, f"prefix_cache={self.prefix_cache}", it["instructions"], it["context"], it["query"]):
+        # an entity-per-prompt item hashes its entity queries (and a marker) instead of the row's whole query
+        parts = (self.model_name, f"prefix_cache={self.prefix_cache}", it["instructions"], it["context"], it["query"])
+        if "entity_queries" in it:
+            parts = (*parts[:4], "one_entity_per_prompt", *it["entity_queries"])
+        for part in parts:
             h.update(part.encode())
             h.update(b"\x00")
         return h.hexdigest()
@@ -664,12 +693,15 @@ class RowDetectionLM(RepresentationLM):
                 assert it["spans"], f"{doc_id!r}: item with no spans"
                 for sp in it["spans"]:
                     assert set(sp) == {"char_start", "char_end", *self.span_meta_keys}, sorted(sp)
+                if "entity_queries" in it:
+                    assert len(it["entity_queries"]) == len(it["spans"]), f"{doc_id!r}: entity_queries != spans"
+        assert len({"entity_queries" in it for it in items}) == 1, "some items have entity_queries and some do not"
 
         self.n_shards_resumed = 0
         if verify_read_point:
             first = items[0]
             t0 = self.meter.now()
-            self.verify_read_point(first["instructions"], first["context"], first["query"])
+            self.verify_read_point(first["instructions"], first["context"], first["entity_queries"][0] if "entity_queries" in first else first["query"])
             self.verify_seconds = self.meter.now() - t0
 
         for i, doc_id in enumerate(sorted(by_doc)):
@@ -707,14 +739,20 @@ class RowDetectionLM(RepresentationLM):
         row_eff: list[dict] = []
 
         for it in doc_items:
-            res = self.judge_row(it["instructions"], it["context"], it["query"], it["spans"])
-            row_eff.append(res["efficiency"])
-            n = len(it["spans"])
-            for L in self.layers:
-                per_layer[L].append(res["representations"][L])
-            for k in ("token_index", "token_id", "token_n_chars"):
-                cols[k].extend(res[k].tolist())
-            cols["prompt_n_tokens"].extend([res["prompt_n_tokens"]] * n)
+            if "entity_queries" in it:   # one prompt per entity; all share the instructions + context prefix
+                results = [self.judge_row(it["instructions"], it["context"], q, [sp]) for q, sp in zip(it["entity_queries"], it["spans"])]
+            else:
+                results = [self.judge_row(it["instructions"], it["context"], it["query"], it["spans"])]
+            assert sum(len(r["token_index"]) for r in results) == len(it["spans"])
+            for k_prompt, res in enumerate(results):
+                row_eff.append(res["efficiency"])
+                n = len(res["token_index"])
+                for L in self.layers:
+                    per_layer[L].append(res["representations"][L])
+                for k in ("token_index", "token_id", "token_n_chars"):
+                    cols[k].extend(res[k].tolist())
+                cols["prompt_n_tokens"].extend([res["prompt_n_tokens"]] * n)
+                cols["prompt_ordinal"].extend([k_prompt if "entity_queries" in it else 0] * n)
             for sp in it["spans"]:
                 for k in self.span_meta_keys:
                     meta[k].append(sp[k])
@@ -765,7 +803,8 @@ class RowDetectionLM(RepresentationLM):
                 gpu_names.add(str(z["eff_gpu_name"]))
                 for k in EFFICIENCY_KEYS:
                     eff_parts[k].append(z[f"eff_{k}"])
-                assert [len(p[-1]) for p in eff_parts.values()] == [len(by_doc[doc_id])] * len(EFFICIENCY_KEYS), doc_id
+                n_doc_prompts = sum(len(it["spans"]) if "entity_queries" in it else 1 for it in by_doc[doc_id])
+                assert [len(p[-1]) for p in eff_parts.values()] == [n_doc_prompts] * len(EFFICIENCY_KEYS), doc_id
                 assert int(eff_parts["n_spans"][-1].sum()) == n, doc_id
                 for L in self.layers:
                     rep_blocks[L].append(z[f"rep_{L}"])
@@ -795,9 +834,11 @@ class RowDetectionLM(RepresentationLM):
             if k not in ("representations", "layers"):
                 assert len(v) == n, f"{k}: len {len(v)} != n {n}"
         self.check_invariants(out)
+        if (out["prompt_ordinal"] > 0).any():
+            check_repeated_entities(out)
         assert len(gpu_names) == 1, f"shards were measured on different devices: {sorted(gpu_names)}"
         rows = {k: np.concatenate(v, axis=0) for k, v in eff_parts.items()}
-        n_prompts = len(_prompt_groups(out)[0])
+        n_prompts = _n_prompts(out)
         assert all(len(v) == n_prompts for v in rows.values()), "efficiency rows != prompts"
         assert int(rows["n_spans"].sum()) == n and int(rows["prompt_n_tokens"].sum()) > 0
         out["efficiency"] = {"rows": rows, "gpu_name": gpu_names.pop(), "n_shards_resumed": self.n_shards_resumed}
@@ -823,6 +864,31 @@ def _prompt_groups(result: dict) -> tuple[np.ndarray, np.ndarray]:
     )
     uniq, inverse = np.unique(key, return_inverse=True)
     return uniq, inverse.reshape(-1)
+
+
+def check_repeated_entities(result: dict) -> None:
+    """Known answer of one prompt per entity: an entity's prompt is its document, field and value alone, so spans with the
+    same ``(document, field, value)`` (the same entity in a row and its twin, or in other rows) must have identical
+    representations. Identical inputs and identical cached prefix: bitwise, or the run is not deterministic.
+
+    Raises:
+        AssertionError: no entity occurs twice (the check would test nothing), or a repeated entity's reads differ.
+    """
+    key = np.char.add(np.char.add(np.char.add(result["doc_ids"], "\x00"), result["field"].astype(str)),
+                      np.char.add("\x00", result["value"].astype(str)))
+    _, inv, counts = np.unique(key, return_inverse=True, return_counts=True)
+    inv = inv.reshape(-1)
+    assert (counts > 1).any(), "no entity occurs twice: the repeated-entity check has nothing to compare"
+    first = np.unique(inv, return_index=True)[1]
+    for L, x in result["representations"].items():
+        assert np.array_equal(x, x[first][inv]), f"layer {L}: the same entity (document, field, value) has different representations"
+
+
+def _n_prompts(result: dict) -> int:
+    """Number of prompts: ``(document, row_ordinal, prompt_ordinal)`` triples (one per row, or one per entity)."""
+    key = np.char.add(np.char.add(np.char.add(result["doc_ids"], "|"), result["row_ordinal"].astype(str)),
+                      np.char.add("|", result["prompt_ordinal"].astype(str)))
+    return int(len(np.unique(key)))
 
 
 def check_row_invariants(result: dict) -> None:
@@ -873,6 +939,19 @@ def check_row_invariants(result: dict) -> None:
     assert (rot[~label_valid] == ret[~label_valid]).all(), "invalid span's error type != its row's"
     assert (rot[label_valid] == "").all(), "valid span with a field_error_type"
 
+    # prompt_ordinal: all 0 within a row (one prompt for the row) or 0..n-1 in field_position order (one prompt per entity);
+    # every row of more than one span must agree on which.
+    po = result["prompt_ordinal"]
+    own = np.zeros(len(po), dtype=bool)   # spans of rows with an ordinal other than 0
+    for g in range(n_groups):
+        m = np.flatnonzero(inv == g)
+        o = po[m][np.argsort(result["field_position"][m], kind="stable")]
+        if len(m) > 1:
+            own[m] = bool((o != 0).any())
+            assert (o == np.arange(len(m))).all() or (o == 0).all(), f"prompt_ordinal of a row is neither all 0 nor 0..n-1: {o.tolist()}"
+    multi = np.bincount(inv, minlength=n_groups)[inv] > 1
+    assert len(set(own[multi].tolist())) <= 1, "some rows have one prompt per entity and some do not"
+
     pos = result["field_position"]
     order = np.argsort(inv, kind="stable")
     sp, si = pos[order], inv[order]
@@ -904,7 +983,8 @@ def compute_metrics(result: dict, spec: DatasetSpec) -> dict:
     n_spans_per = np.bincount(inv, minlength=len(uniq))
     out = {
         "n_spans": int(len(label_valid)),
-        "n_prompts": int(len(uniq)),
+        "n_rows": int(len(uniq)),
+        "n_prompts": _n_prompts(result),
         "n_valid_spans": int(label_valid.sum()),
         "n_invalid_spans": int((~label_valid).sum()),
         "n_rows_with_mixed_entities": int(((n_invalid > 0) & (n_invalid < n_spans_per)).sum()),

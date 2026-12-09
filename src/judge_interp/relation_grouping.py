@@ -62,7 +62,7 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
     ids = list(params["document_ids"])
     if not ids or len(set(ids)) != len(ids):
         raise ValueError("document_ids must be a non-empty list without duplicates")
-    items = row_detection.build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec), numbered=False)
+    items = row_detection.build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec), numbered=False, one_entity_per_prompt=False)
     kept = [it for it in items if it["document_id"] in set(ids)]
     missing = set(ids) - {it["document_id"] for it in kept}
     if missing:

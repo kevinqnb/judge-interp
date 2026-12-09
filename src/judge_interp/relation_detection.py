@@ -68,12 +68,34 @@ Answer with exactly one line per entity, in the order listed, in the form `(enti
 (2) <record>
 (3) none"""
 
+# The same task with one entity per prompt (``one_entity_per_prompt``): the prompt holds a single entity, so there are no
+# entity numbers and nothing else to evaluate it against. The heading stays ## EXTRACTED RECORD: (shared prompt template).
+_HEADER_ENTITY = """You are classifying an entity extracted from a document by an information-extraction pipeline. The entity is a value of a data record of this kind: {record_description}. The document may contain many such records. Your job is to assign the given entity to all of the data records it belongs to.
 
-def build_instructions(spec: DatasetSpec) -> str:
+You are given:
+1) In ## CONTEXT: the full {context_description}.
+2) In ## EXTRACTED RECORD: the extracted entity, a single line in the form `field: value`, ending with a newline. A value is a JSON string in double quotes. The value is followed by one space before its closing quote; that padding space is not part of the value. The closing quote and the newline after it end the entity.
+
+The fields that may appear are:
+{types}
+
+A data record holds at most one value for each field. A data record is often implicit: the document may never name or number it, and it may exist only as a grouping of values, such as the cells of one table row, the lines of one form entry, or the details that a passage of free text gives about one thing. The values of a data record are held together by connections in the document: structural delimiters (as in a table), context-specific phrasing, or other semantic clues. Your task may therefore first involve detecting the distinct data records of the document through these connections, and then assigning the entity to them.
+
+An entity belongs to a data record if the document uses the entity's value, as the field it is listed under, within that record. Judge only against the context; do not use outside knowledge about the entity involved. The same value may be used in several data records, so the entity can belong to several of them. An entity that belongs to no data record of the document belongs to none.
+
+Answer with exactly one line, in the form `<record>; <record>`. Identify a data record by where it appears in the document (such as its row or entry) or by its distinguishing values. Separate the records with semicolons, and write `none` if the entity belongs to no data record. For example:
+
+<record>; <record>
+<record>
+none"""
+
+
+def build_instructions(spec: DatasetSpec, one_entity_per_prompt: bool) -> str:
     """Build the instruction block, which is fixed for a run.
 
     Args:
         spec: the dataset; must have ``supports_relation``.
+        one_entity_per_prompt: the single-entity wording (no entity numbers) instead of the whole-list wording.
 
     Returns:
         The instruction text, with one description line per field.
@@ -83,7 +105,7 @@ def build_instructions(spec: DatasetSpec) -> str:
     """
     spec.require_relation()
     types = "\n".join(f"- {f}: {spec.field_descriptions[f]}" for f in spec.fields)
-    return _HEADER.format(
+    return (_HEADER_ENTITY if one_entity_per_prompt else _HEADER).format(
         record_description=spec.record_description, context_description=spec.context_description, types=types,
     )
 
@@ -92,20 +114,22 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
     """Build one ``RelationDetectionLM.collect_rows`` item per selected row.
 
     See ``row_detection.build_items``; ``tokenizer`` must be given if and only if
-    ``params["context_token_limit"]`` is not ``None``.
+    ``params["context_token_limit"]`` is not ``None``. ``params["one_entity_per_prompt"]`` (bool, required) gives each
+    entity its own prompt, with the single-entity instructions and no entity numbers; the rows, labels and spans are the same.
 
     Raises:
         ValueError: ``spec`` does not support the relation tasks, or as in
             ``row_detection.build_items``.
     """
-    return _build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec), numbered=True)
+    one = params["one_entity_per_prompt"]
+    return _build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec, one), numbered=not one, one_entity_per_prompt=one)
 
 
 class RelationDetectionLM(RowDetectionLM):
     """``RowDetectionLM`` for the relation-detection instructions."""
 
 
-TASK_PARAMS = {"relation_detection": ROW_PARAMS}
+TASK_PARAMS = {"relation_detection": (*ROW_PARAMS, "one_entity_per_prompt")}
 
 
 def run(cfg: dict, spec: DatasetSpec, run_dir: Path, repo_root: Path, model_cfg: None) -> dict:

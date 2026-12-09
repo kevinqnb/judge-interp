@@ -11,6 +11,7 @@ Four minimal pairs (an invalid row and its clean twin, the item's full set of no
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 
 import numpy as np
@@ -41,7 +42,7 @@ def _row(cell, valid, doc="doc-a"):
 def _params(**kw):
     p = dict(
         data_root=FIXTURE, split="train", error_types=ALL_LINE,
-        rows_per_stratum=dict(ALL_STRATA), context_token_limit=None,
+        rows_per_stratum=dict(ALL_STRATA), context_token_limit=None, one_entity_per_prompt=False,
     )
     p.update(kw)
     return p
@@ -175,7 +176,7 @@ def test_dataset_without_relation_support_is_rejected():
     with pytest.raises(ValueError, match="does not support the relation tasks"):
         rr.build_items(MAIN, _params(), 0, REPO_ROOT)
     with pytest.raises(ValueError, match="does not support the relation tasks"):
-        rr.build_instructions(MAIN)
+        rr.build_instructions(MAIN, False)
 
 
 def test_check_row_rejects_inconsistent_labels():
@@ -226,7 +227,7 @@ def test_pairs_are_drawn_and_filtered_whole():
 
 
 def test_instructions_assign_each_entity_to_its_parent_records_independently():
-    text = rr.build_instructions(LINE)
+    text = rr.build_instructions(LINE, False)
     for f in LINE_FIELDS:
         assert f"- {f}:" in text
     for f in ("advertiser", "agency", "gross_amount", "flight_from"):
@@ -266,6 +267,7 @@ def _fake_result():
         "field_position": np.array([1, 2, 3, 1, 2, 3]),
         "token_id": np.array([1, 1, 1, 1, 1, 1]),
         "prompt_n_tokens": np.array([10] * 3 + [12] * 3),
+        "prompt_ordinal": np.zeros(6, dtype=int),
     }
 
 
@@ -287,3 +289,84 @@ def test_invariants_accept_good_and_reject_bad():
         bad = {**r, key: val}
         with pytest.raises(AssertionError):
             rr.check_row_invariants(bad)
+
+
+# ---------------------------------------------------------------- one entity per prompt
+
+
+def _entity_items():
+    return rr.build_items(LINE, _params(one_entity_per_prompt=True), 0, REPO_ROOT)
+
+
+def test_one_entity_per_prompt_items_hand_worked():
+    rows, ents = rr.build_items(LINE, _params(), 0, REPO_ROOT), _entity_items()
+    assert len(ents) == len(rows) == 8
+    for r, e in zip(rows, ents):
+        assert (r["document_id"], r["row_ordinal"], r["context"]) == (e["document_id"], e["row_ordinal"], e["context"])
+        assert e["instructions"] != r["instructions"] and e["instructions"] == rr.build_instructions(LINE, True)
+        drop = ("char_start", "char_end")
+        assert [{k: v for k, v in s.items() if k not in drop} for s in r["spans"]] == [{k: v for k, v in s.items() if k not in drop} for s in e["spans"]]
+        assert len(e["entity_queries"]) == len(e["spans"])
+        for q, s in zip(e["entity_queries"], e["spans"]):
+            assert q == f'{s["field"]}: ' + json.dumps(s["value"])[:-1] + ' "\n'   # one line, no number, pad before the quote
+            assert q[s["char_start"]:s["char_end"]] == '"' and s["char_end"] == len(q) - 1
+        assert "".join(e["entity_queries"]) == rr.render_row(_row_of(e), LINE, False)["text"]
+    assert ents[0]["entity_queries"][0] == 'channel: "7 "\n'
+
+
+def _row_of(item):
+    s = item["spans"][0]
+    (r,) = [x for x in _rows() if x["pair_id"] == s["pair_id"] and x["valid"] == (s["row_error_type"] == "")]
+    return r
+
+
+def test_one_entity_per_prompt_wording_and_flags():
+    text = rr.build_instructions(LINE, True)
+    assert "a single line in the form `field: value`" in text and "(entity number)" not in text and "(1)" not in text
+    assert text.endswith("<record>; <record>\n<record>\nnone") and "{" not in text and "}" not in text
+    assert "Evaluate each entity independently" not in text
+    for f in LINE_FIELDS:
+        assert f"- {f}:" in text
+    with pytest.raises(AssertionError, match="no number"):
+        from judge_interp.row_detection import build_items as rd_build
+        rd_build(LINE, _params(), 0, REPO_ROOT, None, "x", numbered=True, one_entity_per_prompt=True)
+    with pytest.raises(AssertionError, match="must be a bool"):
+        rr.build_items(LINE, _params(one_entity_per_prompt=1), 0, REPO_ROOT)
+    with pytest.raises(KeyError):
+        p = _params(); del p["one_entity_per_prompt"]
+        rr.build_items(LINE, p, 0, REPO_ROOT)
+    from judge_interp.row_detection import RowDetectionLM
+    lm = RowDetectionLM.__new__(RowDetectionLM)
+    lm.model_name, lm.prefix_cache = "m", True
+    assert lm._item_fingerprint(_entity_items()[0]) != lm._item_fingerprint(rr.build_items(LINE, _params(), 0, REPO_ROOT)[0])
+
+
+def _entity_result():
+    r = _fake_result()
+    r["prompt_ordinal"] = np.array([0, 1, 2, 0, 1, 2])
+    return r
+
+
+def test_entity_mode_invariants_and_metrics():
+    r = _entity_result()
+    rr.check_row_invariants(r)
+    m = rr.compute_metrics(r, LINE)
+    assert (m["n_rows"], m["n_prompts"], m["n_spans"]) == (2, 6, 6)
+    assert rr.compute_metrics(_fake_result(), LINE)["n_prompts"] == 2
+    for bad in (np.array([0, 1, 1, 0, 1, 2]), np.array([0, 1, 2, 0, 0, 0])):   # not 0..n-1, and modes mixed across rows
+        with pytest.raises(AssertionError):
+            rr.check_row_invariants({**r, "prompt_ordinal": bad})
+
+
+def test_repeated_entities_must_have_identical_reads():
+    from judge_interp.row_detection import check_repeated_entities
+    x = np.arange(12, dtype=np.float32).reshape(4, 3)
+    r = {"doc_ids": np.array(["d", "d", "d", "e"]), "field": np.array(["a", "a", "b", "a"]), "value": np.array(["1", "1", "1", "1"]),
+         "representations": {0: x.copy()}}
+    r["representations"][0][1] = r["representations"][0][0]
+    check_repeated_entities(r)                       # spans 0 and 1 are one entity and agree
+    r["representations"][0][1] += 1e-6
+    with pytest.raises(AssertionError, match="different representations"):
+        check_repeated_entities(r)
+    with pytest.raises(AssertionError, match="nothing to compare"):
+        check_repeated_entities({**r, "value": np.array(["1", "2", "3", "4"])})
