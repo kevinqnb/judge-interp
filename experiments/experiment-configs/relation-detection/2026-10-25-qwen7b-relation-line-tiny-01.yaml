@@ -19,6 +19,7 @@ params:
   prefix_cache: false
   prefix_cache_check_n: 0
   prefix_cache_rtol: 0.1
+  one_entity_per_prompt: false
   error_types: [intra_document, cross_item]
   rows_per_stratum:
     cross_item:m2:k2: 1

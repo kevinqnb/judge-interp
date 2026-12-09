@@ -1,0 +1,40 @@
+id: 2026-12-09-qwen7b-relentity-line-tiny-01
+project: judge-interp
+task: relation_detection
+description: >-
+  ONE-ENTITY-PER-PROMPT rerun of 2026-11-10-qwen7b-relsubject-line-tiny-01: identical rows, params and resources; only the prompt differs. Each entity is presented ALONE (params.one_entity_per_prompt: true): the prompt is the instructions + context + a single line `field: value` (no entity number), and the instructions ask the judge to assign that entity to the parent data record(s) it belongs to (answer `<record>; <record>` or `none`; never generated). The instructions + context prefix is the same for every entity of a document and is KV-cached, so each entity costs only its own few tokens. Row set, seed, labels and span metadata are those of the matching 2026-12-08-*-relassign-* run; `prompt_ordinal` (new column) is the entity's index within its row. Motivation: in the relassign runs a corrupted entity still shifted the activations of the entities shown after it (attention within the shared m=5 prompt), and `visible` rows of relation_set_detection stayed at ~0.62-0.68 accuracy; with each entity alone that path is gone by construction. Compare relation_set_detection on these runs with 2026-12-08-*-relassign-* (analysis 2026-12-09-relset-set-models-raw-relentity-01 vs 2026-12-08-relset-set-models-raw-relassign-01). Line dataset, -07 full-length minimal pairs (4 cells: intra_document k1-k3, cross_item k2), test split, Qwen2.5-7B-Instruct: representations read at each non-null entity's closing quote at the layers below, labelled per entity from field_errors. Tiny end-to-end gate: test split, 1 row (pair id order drawn with the seed) per stratum; confirms GPU plumbing, prefix-cache equivalence (check_n 4 of 8 rows) and label bookkeeping only.
+  Efficiency is measured on every run (artifacts/efficiency.json, efficiency_*.npz, flat eff_* keys in metrics.json).
+  Expected: n_prompts = n_spans (one prompt per entity) and n_rows = the relassign run's n_prompts; one read token id; same row set as 2026-11-10-qwen7b-relsubject-line-tiny-01; eff_prefix_cache_max_rel_diff <= prefix_cache_rtol, eff_n_shards_resumed = 0.
+seed: 0
+params:
+  data_root: data
+  model: Qwen/Qwen2.5-7B-Instruct
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  split: test
+  # 28 blocks: 0 = token embedding (identical for every entity -> null control), 28 = post-final-norm.
+  layers: [0, 8, 14, 20, 24, "last"]
+  dtype: bfloat16
+  device: cuda
+  context_token_limit: 28000
+  verify_read_point: true
+  prefix_cache: true
+  prefix_cache_check_n: 4
+  prefix_cache_rtol: 0.1
+  one_entity_per_prompt: true
+  error_types: [intra_document, cross_item]
+  # Every row: null = all rows of the stratum ("valid" + error types, or the 4 cells of the -07 paired dataset).
+  rows_per_stratum:
+    intra_document:k3: 1
+    intra_document:k2: 1
+    intra_document:k1: 1
+    cross_item:k2: 1
+
+  # -- experiments/submit.sh resources --
+  # gpu_type is pinned to L40S for every run in this group so runtimes are comparable across
+  # models and Clef; walltime is ~2x the tiny-test estimate (2026-10-25-*-tiny-0*: ~0.5 s/prompt
+  # for the representation models, 0.7-1.2 s/record for Clef). Shards resume if a job is killed.
+  gpu_type: L40S
+  gpu_memory: 48G
+  gpu_c: 8.9
+  omp: 8
+  walltime: "00:30:00"
