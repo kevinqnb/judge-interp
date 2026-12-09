@@ -41,6 +41,8 @@ params:
   prefix_cache_check_n: 0
   prefix_cache_rtol: 0.1
   one_entity_per_prompt: false
+  group_entities_by_field: false
+  entity_order: null
   min_valid_per_type: 1
 
   # -- experiments/submit.sh resources --
