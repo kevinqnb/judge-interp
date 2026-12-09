@@ -63,6 +63,10 @@ _EXCHANGE_TYPES = ("cross_type", "cross_item")
 # ``prompt_ordinal``: the span's prompt within its row: 0 for every span of a row prompt, the entity's index
 # (0..n-1, in ``field_position`` order) when each entity has its own prompt (``one_entity_per_prompt``).
 _MODEL_KEYS = ("token_index", "token_id", "token_n_chars", "prompt_n_tokens", "prompt_ordinal")
+# Per-span columns of a run with one prompt per (document, field) group (``group_entities_by_field``) only:
+# ``group_ordinal`` (the group's index within its document, in field order), ``entity_index`` (the span's unique
+# entity's position in the group's order, 0-based) and ``group_size`` (unique entities in the group).
+GROUP_KEYS = ("group_ordinal", "entity_index", "group_size")
 # Per-row measurements of ``judge_row`` (see ``efficiency``); stored in each shard as ``eff_<key>``.
 EFFICIENCY_KEYS = (
     "seconds_prompt", "seconds_trace", "seconds_readout", "seconds_cleanup",
@@ -885,7 +889,11 @@ def check_repeated_entities(result: dict) -> None:
 
 
 def _n_prompts(result: dict) -> int:
-    """Number of prompts: ``(document, row_ordinal, prompt_ordinal)`` triples (one per row, or one per entity)."""
+    """Number of prompts: ``(document, row_ordinal, prompt_ordinal)`` triples (one per row, or one per entity), or, in a
+    group run (``group_ordinal`` present), ``(document, group_ordinal)`` pairs (one per field group)."""
+    if "group_ordinal" in result:
+        key = np.char.add(np.char.add(result["doc_ids"], "|"), result["group_ordinal"].astype(str))
+        return int(len(np.unique(key)))
     key = np.char.add(np.char.add(np.char.add(result["doc_ids"], "|"), result["row_ordinal"].astype(str)),
                       np.char.add("|", result["prompt_ordinal"].astype(str)))
     return int(len(np.unique(key)))
@@ -1044,8 +1052,11 @@ def write_efficiency(run_dir: Path, rlm: "RowDetectionLM", result: dict, npz_pat
         Flat scalar metrics, all prefixed ``eff_``.
     """
     rows = result["efficiency"]["rows"]
-    n_prompts, n_spans = len(rows["n_spans"]), int(rows["n_spans"].sum())
-    m: dict = {"eff_n_prompts": n_prompts, "eff_n_shards_resumed": result["efficiency"]["n_shards_resumed"]}
+    # n_read: spans the model read (unique entities of a group run); n_spans: spans stored (one per entity occurrence
+    # in a row; equal to n_read except in a group run, where a read is broadcast to every span of the same entity).
+    n_prompts, n_read, n_spans = len(rows["n_spans"]), int(rows["n_spans"].sum()), len(result["doc_ids"])
+    assert n_read == n_spans or "group_ordinal" in result, "spans read != spans stored outside a group run"
+    m: dict = {"eff_n_prompts": n_prompts, "eff_n_read_spans": n_read, "eff_n_shards_resumed": result["efficiency"]["n_shards_resumed"]}
     for k in ("seconds_prompt", "seconds_trace", "seconds_readout", "seconds_cleanup"):
         m.update(eff.column_stats(f"eff_{k}", rows[k]))
     per_prompt = rows["seconds_prompt"] + rows["seconds_trace"] + rows["seconds_readout"] + rows["seconds_cleanup"]
