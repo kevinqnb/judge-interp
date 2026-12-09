@@ -22,7 +22,8 @@ RTOL = 1e-3
 
 def _items(one):
     p = dict(data_root=FIXTURE, split="train", error_types=list(LINE.error_types), rows_per_stratum=dict.fromkeys(CELLS),
-             context_token_limit=None, one_entity_per_prompt=one)
+             context_token_limit=None, one_entity_per_prompt=one,
+             group_entities_by_field=False, entity_order=None)
     return rr.build_items(LINE, p, 0, REPO_ROOT)
 
 

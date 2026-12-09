@@ -43,6 +43,7 @@ def _params(**kw):
     p = dict(
         data_root=FIXTURE, split="train", error_types=ALL_LINE,
         rows_per_stratum=dict(ALL_STRATA), context_token_limit=None, one_entity_per_prompt=False,
+        group_entities_by_field=False, entity_order=None,
     )
     p.update(kw)
     return p
@@ -176,7 +177,7 @@ def test_dataset_without_relation_support_is_rejected():
     with pytest.raises(ValueError, match="does not support the relation tasks"):
         rr.build_items(MAIN, _params(), 0, REPO_ROOT)
     with pytest.raises(ValueError, match="does not support the relation tasks"):
-        rr.build_instructions(MAIN, False)
+        rr.build_instructions(MAIN, False, False)
 
 
 def test_check_row_rejects_inconsistent_labels():
@@ -227,7 +228,7 @@ def test_pairs_are_drawn_and_filtered_whole():
 
 
 def test_instructions_assign_each_entity_to_its_parent_records_independently():
-    text = rr.build_instructions(LINE, False)
+    text = rr.build_instructions(LINE, False, False)
     for f in LINE_FIELDS:
         assert f"- {f}:" in text
     for f in ("advertiser", "agency", "gross_amount", "flight_from"):
@@ -303,7 +304,7 @@ def test_one_entity_per_prompt_items_hand_worked():
     assert len(ents) == len(rows) == 8
     for r, e in zip(rows, ents):
         assert (r["document_id"], r["row_ordinal"], r["context"]) == (e["document_id"], e["row_ordinal"], e["context"])
-        assert e["instructions"] != r["instructions"] and e["instructions"] == rr.build_instructions(LINE, True)
+        assert e["instructions"] != r["instructions"] and e["instructions"] == rr.build_instructions(LINE, True, False)
         drop = ("char_start", "char_end")
         assert [{k: v for k, v in s.items() if k not in drop} for s in r["spans"]] == [{k: v for k, v in s.items() if k not in drop} for s in e["spans"]]
         assert len(e["entity_queries"]) == len(e["spans"])
@@ -321,7 +322,7 @@ def _row_of(item):
 
 
 def test_one_entity_per_prompt_wording_and_flags():
-    text = rr.build_instructions(LINE, True)
+    text = rr.build_instructions(LINE, True, False)
     assert "a single line in the form `field: value`" in text and "(entity number)" not in text and "(1)" not in text
     assert text.endswith("<record>; <record>\n<record>\nnone") and "{" not in text and "}" not in text
     assert "Evaluate each entity independently" not in text
