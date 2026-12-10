@@ -115,8 +115,10 @@ class RepresentationLM:
             self.tokenizer.add_special_tokens({"pad_token": "[PAD]"})
 
         self.n_layers = len(self.llm.model.layers)
-        self.hidden_size = int(self.llm.config.hidden_size)
-        self.max_position_embeddings = int(self.llm.config.max_position_embeddings)
+        # composite configs (Gemma-4) keep these on the text sub-config; get_text_config() is the config itself for text-only models
+        text_config = self.llm.config.get_text_config()
+        self.hidden_size = int(text_config.hidden_size)
+        self.max_position_embeddings = int(text_config.max_position_embeddings)
         self.layers = resolve_layers(layers, self.n_layers)
 
         if self.verbose:
