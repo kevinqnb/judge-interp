@@ -1,0 +1,39 @@
+id: 2026-12-10-gemma31b-relassign-line-smoke-01
+project: judge-interp
+task: relation_detection
+description: >-
+  SMOKE (plumbing and PEAK MEMORY: ~62 GB of bf16 weights on an 80 GB request; no results) of the numbered entity-assignment row prompt (relassign; one_entity_per_prompt and group_entities_by_field off) on google/gemma-4-31B-it, on the rows of 2026-12-08-llama8b-relassign-line-tiny-01 (test split, 4 cells x 1 pair x 2 twins). New read point: Gemma-4 splits ' "\n' into ' "' + '\n', so every entity is read at the newline token (row_detection.RowDetectionLM.resolve_read_token); Llama and Qwen reads are unchanged. Layers are matched local (sliding-window) / global (full-attention) pairs: global blocks are layers 6, 12, ..., 54 (+ "last" = 60, post-final-norm), local = one below each; 0 = embedding null control. Gates: model loads through nnterp, verify_read_point passes, eff_prefix_cache_max_rel_diff <= prefix_cache_rtol on every prompt (prefix_cache_check_n = 8 = all), peak GPU memory recorded.
+  Expected: n_prompts = 8, n_spans = 40, one read token id, eff_prefix_cache_n_checked = 8, eff_prefix_cache_max_rel_diff <= 0.1 (Llama tiny: 0.026; Gemma-12B smoke: 0.035; a wrong cache gave 0.06-0.63 on E4B/CPU), eff_n_shards_resumed = 0.
+seed: 0
+params:
+  data_root: data
+  model: google/gemma-4-31B-it
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  split: test
+  # 60 blocks: 0 = token embedding (null control), 60 = post-final-norm ("last"). Sliding-window (window 1024) except layers 6, 12, ..., 54 (full attention: block index 5 mod 6).
+  layers: [0, 5, 6, 11, 12, 17, 18, 23, 24, 29, 30, 35, 36, 41, 42, 47, 48, 53, 54, 59, "last"]
+  dtype: bfloat16
+  device: cuda
+  context_token_limit: 28000
+  verify_read_point: true
+  prefix_cache: true
+  prefix_cache_check_n: 8
+  prefix_cache_rtol: 0.1
+  one_entity_per_prompt: false
+  group_entities_by_field: false
+  entity_order: null
+  error_types: [intra_document, cross_item]
+  # Every row: null = all rows of the stratum ("valid" + error types, or the 4 cells of the -07 paired dataset).
+  rows_per_stratum:
+    intra_document:k3: 1
+    intra_document:k2: 1
+    intra_document:k1: 1
+    cross_item:k2: 1
+
+  # -- experiments/submit.sh resources --
+  # H200 requested at 80G (user's instruction); walltime is a smoke placeholder (model load dominates), sized from this run for the full ones.
+  gpu_type: H200
+  gpu_memory: 80G
+  gpu_c: 9.0
+  omp: 8
+  walltime: "01:00:00"
