@@ -534,6 +534,7 @@ class RowDetectionLM(RepresentationLM):
         if prefix_cache_check_n > 0 and not prefix_cache:
             raise ValueError("prefix_cache_check_n > 0 needs prefix_cache: there is nothing to compare")
         super().__init__(*args, **kwargs)
+        self.read_token, self.read_char_offset = self.resolve_read_token(self.tokenizer)
         self.prefix_cache, self.prefix_cache_check_n, self.prefix_cache_rtol = prefix_cache, prefix_cache_check_n, prefix_cache_rtol
         self.meter = eff.Meter(self.device)
         self.weights_bytes = None   # set at the end of collect_rows
@@ -543,6 +544,32 @@ class RowDetectionLM(RepresentationLM):
         self._kv: DynamicCache | None = None        # KV of ``_prefix_ids`` (instructions + context); never holds more
         self.n_prefix_checked = 0                   # rows compared against an uncached forward
         self.prefix_cache_max_rel_diff: float | None = None  # largest per-layer max|cached - uncached| / max|uncached| over the checked rows
+
+    @classmethod
+    def resolve_read_token(cls, tokenizer) -> tuple[str, int]:
+        """The token each entity is read at, and its character offset from the closing quote.
+
+        A subclass that overrides ``read_token`` (the pair task) keeps its own token, read at the quote.
+        Otherwise ``READ_TOKEN`` (' "\\n') must tokenize either to one token (Llama, Qwen: read there,
+        offset 0) or to ``' "'`` + ``'\\n'`` (Gemma-4: read at the newline token, offset 1, the character
+        after the closing quote). Any other split is an error.
+
+        Args:
+            tokenizer: the model's tokenizer.
+
+        Returns:
+            ``(read_token, read_char_offset)``.
+
+        Raises:
+            AssertionError: ``READ_TOKEN`` tokenizes in neither way.
+        """
+        if cls.read_token != READ_TOKEN:
+            return cls.read_token, 0
+        pieces = [tokenizer.decode([i]) for i in tokenizer(READ_TOKEN, add_special_tokens=False)["input_ids"]]
+        if pieces == [READ_TOKEN]:
+            return READ_TOKEN, 0
+        assert pieces == [_PAD + '"', "\n"], f"READ_TOKEN {READ_TOKEN!r} tokenizes to {pieces!r}: no read point defined for this tokenizer"
+        return "\n", 1
 
     def _trace_reads(self, input_ids: list[int], positions: list[int], cache: DynamicCache | None) -> dict[int, "torch.Tensor"]:
         """One forward pass; the hidden state at ``positions`` of ``input_ids`` for every layer.
@@ -630,7 +657,7 @@ class RowDetectionLM(RepresentationLM):
         n_chars: list[int] = []
         for n_span, span in enumerate(spans):
             assert span["char_end"] - span["char_start"] == 1, "a span must be exactly one character"
-            pos = shift + span["char_start"]
+            pos = shift + span["char_start"] + self.read_char_offset
             idx = self._last_token_covering(offsets, pos)
             s, e = offsets[idx]
             assert s <= pos < e

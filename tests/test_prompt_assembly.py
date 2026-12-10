@@ -63,3 +63,36 @@ def test_chat_text_changes_nothing_but_the_template_wrapper(lm):
         assert text == plain
     with pytest.raises(AssertionError):
         lm._chat_text("contains @@judge-interp-content@@")
+
+
+# --- read point per tokenizer (Gemma-4 splits ' "\n' into ' "' + '\n'; Llama and Qwen merge it) -----------------
+READ_POINT = {  # model -> (resolved read token, character offset from the closing quote)
+    "Qwen/Qwen2.5-0.5B-Instruct": (' "\n', 0),
+    "meta-llama/Llama-3.1-8B-Instruct": (' "\n', 0),
+    "google/gemma-4-E4B-it": ("\n", 1),
+    "google/gemma-4-12B-it": ("\n", 1),
+    "google/gemma-4-31B-it": ("\n", 1),
+}
+
+
+@pytest.mark.parametrize("model", list(READ_POINT))
+def test_resolve_read_token(model):
+    tok = AutoTokenizer.from_pretrained(model)
+    assert RowDetectionLM.resolve_read_token(tok) == READ_POINT[model]
+
+
+@pytest.mark.parametrize("model", list(READ_POINT))
+def test_every_entity_resolves_to_the_resolved_read_token(model):
+    obj = RowDetectionLM.__new__(RowDetectionLM)
+    obj.tokenizer = AutoTokenizer.from_pretrained(model)
+    obj.model_name = model
+    obj.read_token, obj.read_char_offset = RowDetectionLM.resolve_read_token(obj.tokenizer)
+    items = _items(LINE, dict.fromkeys(LINE_CELLS))
+    n = 0
+    for it in items:
+        ids, offsets, shift = obj._build_prompt_with_offsets(it["instructions"], it["context"], it["query"])
+        for sp in it["spans"]:
+            idx = obj._last_token_covering(offsets, shift + sp["char_start"] + obj.read_char_offset)
+            assert obj.tokenizer.decode([ids[idx]]) == obj.read_token
+            n += 1
+    assert n > 0
