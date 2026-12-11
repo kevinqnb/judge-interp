@@ -42,8 +42,7 @@ def _row(cell, valid, doc="doc-a"):
 def _params(**kw):
     p = dict(
         data_root=FIXTURE, split="train", error_types=ALL_LINE,
-        rows_per_stratum=dict(ALL_STRATA), context_token_limit=None, one_entity_per_prompt=False,
-        group_entities_by_field=False, entity_order=None,
+        rows_per_stratum=dict(ALL_STRATA), context_token_limit=None,
     )
     p.update(kw)
     return p
@@ -177,7 +176,7 @@ def test_dataset_without_relation_support_is_rejected():
     with pytest.raises(ValueError, match="does not support the relation tasks"):
         rr.build_items(MAIN, _params(), 0, REPO_ROOT)
     with pytest.raises(ValueError, match="does not support the relation tasks"):
-        rr.build_instructions(MAIN, False, False)
+        rr.build_instructions(MAIN)
 
 
 def test_check_row_rejects_inconsistent_labels():
@@ -228,7 +227,7 @@ def test_pairs_are_drawn_and_filtered_whole():
 
 
 def test_instructions_assign_each_entity_to_its_parent_records_independently():
-    text = rr.build_instructions(LINE, False, False)
+    text = rr.build_instructions(LINE)
     for f in LINE_FIELDS:
         assert f"- {f}:" in text
     for f in ("advertiser", "agency", "gross_amount", "flight_from"):
@@ -292,54 +291,7 @@ def test_invariants_accept_good_and_reject_bad():
             rr.check_row_invariants(bad)
 
 
-# ---------------------------------------------------------------- one entity per prompt
-
-
-def _entity_items():
-    return rr.build_items(LINE, _params(one_entity_per_prompt=True), 0, REPO_ROOT)
-
-
-def test_one_entity_per_prompt_items_hand_worked():
-    rows, ents = rr.build_items(LINE, _params(), 0, REPO_ROOT), _entity_items()
-    assert len(ents) == len(rows) == 8
-    for r, e in zip(rows, ents):
-        assert (r["document_id"], r["row_ordinal"], r["context"]) == (e["document_id"], e["row_ordinal"], e["context"])
-        assert e["instructions"] != r["instructions"] and e["instructions"] == rr.build_instructions(LINE, True, False)
-        drop = ("char_start", "char_end")
-        assert [{k: v for k, v in s.items() if k not in drop} for s in r["spans"]] == [{k: v for k, v in s.items() if k not in drop} for s in e["spans"]]
-        assert len(e["entity_queries"]) == len(e["spans"])
-        for q, s in zip(e["entity_queries"], e["spans"]):
-            assert q == f'{s["field"]}: ' + json.dumps(s["value"])[:-1] + ' "\n'   # one line, no number, pad before the quote
-            assert q[s["char_start"]:s["char_end"]] == '"' and s["char_end"] == len(q) - 1
-        assert "".join(e["entity_queries"]) == rr.render_row(_row_of(e), LINE, False)["text"]
-    assert ents[0]["entity_queries"][0] == 'channel: "7 "\n'
-
-
-def _row_of(item):
-    s = item["spans"][0]
-    (r,) = [x for x in _rows() if x["pair_id"] == s["pair_id"] and x["valid"] == (s["row_error_type"] == "")]
-    return r
-
-
-def test_one_entity_per_prompt_wording_and_flags():
-    text = rr.build_instructions(LINE, True, False)
-    assert "a single line in the form `field: value`" in text and "(entity number)" not in text and "(1)" not in text
-    assert text.endswith("<record>; <record>\n<record>\nnone") and "{" not in text and "}" not in text
-    assert "Evaluate each entity independently" not in text
-    for f in LINE_FIELDS:
-        assert f"- {f}:" in text
-    with pytest.raises(AssertionError, match="no number"):
-        from judge_interp.row_detection import build_items as rd_build
-        rd_build(LINE, _params(), 0, REPO_ROOT, None, "x", numbered=True, one_entity_per_prompt=True)
-    with pytest.raises(AssertionError, match="must be a bool"):
-        rr.build_items(LINE, _params(one_entity_per_prompt=1), 0, REPO_ROOT)
-    with pytest.raises(KeyError):
-        p = _params(); del p["one_entity_per_prompt"]
-        rr.build_items(LINE, p, 0, REPO_ROOT)
-    from judge_interp.row_detection import RowDetectionLM
-    lm = RowDetectionLM.__new__(RowDetectionLM)
-    lm.model_name, lm.prefix_cache = "m", True
-    assert lm._item_fingerprint(_entity_items()[0]) != lm._item_fingerprint(rr.build_items(LINE, _params(), 0, REPO_ROOT)[0])
+# ---------------------------------------------------------------- entity-mode read-out (row_detection; removed in the next cleanup step)
 
 
 def _entity_result():
