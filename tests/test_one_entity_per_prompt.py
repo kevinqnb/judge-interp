@@ -63,7 +63,7 @@ def test_every_entity_prompt_after_a_documents_first_reuses_the_whole_prefix(run
 
 
 def test_cached_entity_reads_were_checked_against_the_uncached_forward(runs):
-    assert runs["lm"].n_prefix_checked >= 3 and runs["lm"].prefix_cache_max_rel_diff <= RTOL
+    assert runs["lm"].n_prefix_checked >= 3 and runs["lm"].prefix_cache_max_span_l2 <= RTOL
 
 
 def test_twin_entities_read_identically_and_siblings_matter_in_row_mode(runs):

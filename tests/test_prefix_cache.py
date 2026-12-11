@@ -108,7 +108,7 @@ def test_a_corrupted_prefix_cache_is_caught_by_the_check():
     lm = _lm(prefix_cache_check_n=1)
     it = _items()[0]
     _judge(lm, it)                         # builds the correct cache; the check passes
-    assert lm.n_prefix_checked == 1 and lm.prefix_cache_max_rel_diff <= RTOL
+    assert lm.n_prefix_checked == 1 and lm.prefix_cache_max_span_l2 <= RTOL
     for layer in lm._kv.layers:
         layer.values = torch.zeros_like(layer.values)
     lm.n_prefix_checked = 0
@@ -121,7 +121,7 @@ def test_check_records_the_largest_difference():
     for it in _items()[:3]:
         _judge(lm, it)
     assert lm.n_prefix_checked == 2
-    assert 0 <= lm.prefix_cache_max_rel_diff <= RTOL
+    assert 0 <= lm.prefix_cache_max_span_l2 <= RTOL and lm.prefix_cache_max_rel_diff >= 0
 
 
 @pytest.mark.parametrize("kw", [

@@ -543,7 +543,8 @@ class RowDetectionLM(RepresentationLM):
         self._prefix_ids: list[int] | None = None   # token ids of the prefix held in ``_kv``
         self._kv: DynamicCache | None = None        # KV of ``_prefix_ids`` (instructions + context); never holds more
         self.n_prefix_checked = 0                   # rows compared against an uncached forward
-        self.prefix_cache_max_rel_diff: float | None = None  # largest per-layer max|cached - uncached| / max|uncached| over the checked rows
+        self.prefix_cache_max_rel_diff: float | None = None  # largest per-layer max|cached - uncached| / max|uncached| over the checked rows (recorded, NOT gated)
+        self.prefix_cache_max_span_l2: float | None = None   # largest per-span ||cached - uncached|| / ||uncached|| over the checked rows and layers (the gated metric)
 
     @classmethod
     def resolve_read_token(cls, tokenizer) -> tuple[str, int]:
@@ -740,23 +741,31 @@ class RowDetectionLM(RepresentationLM):
             cached: the row's representations as read with the prefix cache.
 
         Raises:
-            AssertionError: some layer differs by more than ``prefix_cache_rtol`` of its own scale.
+            AssertionError: some span's read differs by more than ``prefix_cache_rtol`` in relative L2 norm, ``||cached - uncached|| /
+                ||uncached||``, at some layer. (Until 2026-12-10 the gate was max|cached - uncached| / max|uncached| over the layer; one
+                large-activation channel in the post-norm layer made it exceed bf16 noise: see the 2026-12-10 gemma12b diagnostic.)
         """
         ref = self._trace_reads(input_ids, token_index, None)
-        worst = 0.0
+        worst_max_abs, worst_l2 = 0.0, 0.0
         for layer in self.layers:
             r = np.asarray(ref[layer].cpu().numpy(), dtype=np.float32)
+            c = cached[layer]
+            assert r.shape == c.shape and r.ndim == 2, (layer, r.shape, c.shape)
             scale = float(np.abs(r).max())
             assert scale > 0, f"layer {layer}: uncached reads are all zero, a relative comparison is meaningless"
-            diff = float(np.abs(r - cached[layer]).max())
-            rel = diff / scale
-            print(f"prefix_cache check: layer {layer:>2d} max|cached - uncached| = {diff:.4g}, max|uncached| = {scale:.4g}, relative = {rel:.4g}")
-            assert rel <= self.prefix_cache_rtol, (
-                f"prefix cache changes layer {layer} reads by {diff:.4g} = {rel:.4g} of max|uncached| {scale:.4g} > prefix_cache_rtol {self.prefix_cache_rtol}"
+            norms = np.linalg.norm(r, axis=1)
+            assert (norms > 0).all(), f"layer {layer}: an uncached read is all zero, a per-span relative L2 is meaningless"
+            diff = float(np.abs(r - c).max())
+            max_abs = diff / scale                                   # recorded, not gated: dominated by one large-activation channel
+            l2 = float((np.linalg.norm(r - c, axis=1) / norms).max())  # gated: worst span's ||cached - uncached|| / ||uncached||
+            print(f"prefix_cache check: layer {layer:>2d} max|cached - uncached| = {diff:.4g}, max|uncached| = {scale:.4g}, max-abs relative = {max_abs:.4g}, worst per-span relative L2 = {l2:.4g}")
+            assert l2 <= self.prefix_cache_rtol, (
+                f"prefix cache changes layer {layer} reads by a per-span relative L2 of {l2:.4g} > prefix_cache_rtol {self.prefix_cache_rtol} (max-abs relative {max_abs:.4g})"
             )
-            worst = max(worst, rel)
+            worst_max_abs, worst_l2 = max(worst_max_abs, max_abs), max(worst_l2, l2)
         self.n_prefix_checked += 1
-        self.prefix_cache_max_rel_diff = worst if self.prefix_cache_max_rel_diff is None else max(self.prefix_cache_max_rel_diff, worst)
+        self.prefix_cache_max_rel_diff = worst_max_abs if self.prefix_cache_max_rel_diff is None else max(self.prefix_cache_max_rel_diff, worst_max_abs)
+        self.prefix_cache_max_span_l2 = worst_l2 if self.prefix_cache_max_span_l2 is None else max(self.prefix_cache_max_span_l2, worst_l2)
 
     def _item_fingerprint(self, it: dict) -> str:
         """Hash of everything that determines an item's stored rows.
@@ -1264,7 +1273,8 @@ def write_efficiency(run_dir: Path, rlm: "RowDetectionLM", result: dict, npz_pat
     m["eff_computed_tokens_per_second_trace"] = float(rows["computed_n_tokens"].sum() / rows["seconds_trace"].sum())
     m["eff_prefix_cache"] = int(rlm.prefix_cache)
     m["eff_prefix_cache_n_checked"] = rlm.n_prefix_checked   # this process only; None diff below if 0
-    m["eff_prefix_cache_max_rel_diff"] = rlm.prefix_cache_max_rel_diff
+    m["eff_prefix_cache_max_rel_diff"] = rlm.prefix_cache_max_rel_diff   # max-abs metric, recorded only
+    m["eff_prefix_cache_max_span_l2"] = rlm.prefix_cache_max_span_l2     # the gated metric (<= prefix_cache_rtol)
     m["eff_output_tokens_total"] = 0   # prefill only: nothing is decoded
     if result["efficiency"]["gpu_name"] == "cpu":
         peak_a = peak_r = [None] * n_prompts
