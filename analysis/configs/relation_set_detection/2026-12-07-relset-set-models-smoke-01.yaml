@@ -37,7 +37,7 @@ params:
     n_boot: 20
     # label -> name in the table / legend; the order is the row and legend order and fixes the tab10 colours
     # the report shows these only (10 = the tab10 limit); the other bilinear aggregators are scored in metrics.json
-    methods: {qwen7b_l24: qwen, llama8b_l28: llama, clef: clef, jev: jev, qwen7b_l24_bil_min_platt: qwen-bil, llama8b_l28_bil_min_platt: llama-bil,
+    methods: {qwen7b_l24: qwen, llama8b_l28: llama, clef: clef, jev: jev,
               qwen7b_l24_deepsets: qwen-ds, llama8b_l28_deepsets: llama-ds, qwen7b_l24_settf: qwen-st, llama8b_l28_settf: llama-st}
     error_type_names: {intra_document: Intra-document}
     font: Nimbus Roman
@@ -48,16 +48,6 @@ params:
     alpha_levels: 12   # the density fade is drawn in this many opacity steps (one polyline per run of equal opacity)
     shuffled_auroc_tolerance: 0.05   # the shuffled-label baseline's AUROC must be within this of 0.5
     figsize: [3.0, 3.0]
-  # low-rank bilinear pair probe (analysis/bilinear_pairs.py): null = off. x^T U V^T y on the balanced size-2 train rows; the hyperparameters are
-  # chosen by cv_folds-fold document-grouped CV on the train pairs; platt_C = the (inverse) regularisation of the aggregators' recalibration
-  bilinear:
-    pca_dim: 32
-    ranks: [1, 2, 4]
-    l2s: [0.001, 0.01]
-    cv_folds: 3
-    max_iter: 5000
-    tol: 0.00001
-    platt_C: 1.0
   # neural set probes (analysis/set_models.py): null = off. Deep sets and a set transformer on the sequence of member activations
   # (projected on the top pca_dim principal directions of the train members), trained on the same train rows as the sum probe.
   # Fold 0 of val_folds document-grouped folds of the train rows is the validation set: early stopping (patience epochs on its log

@@ -156,3 +156,19 @@ def test_full_rank_pca_and_raw_input_have_the_same_geometry():
     zp = sm.project(xs, sm.fit_pca(xs, rows, 4)).numpy()
     assert np.allclose(np.linalg.norm(zr, axis=1), np.linalg.norm(zp, axis=1), atol=1e-4)
     assert np.allclose(zr @ zr.T, zp @ zp.T, atol=1e-3)
+
+
+def test_doc_folds_keep_documents_whole():
+    docs = np.array(list("aabbccddee"))
+    f = sm.doc_folds(docs, 2, 0)
+    for d in set(docs.tolist()):
+        assert len(set(f[docs == d].tolist())) == 1
+    assert set(f.tolist()) == {0, 1}
+
+
+def test_pca_basis_is_deterministic_and_orthonormal():
+    x = np.random.default_rng(0).standard_normal((200, 12)).astype(np.float32)
+    m1, c1, s1 = sm.pca_basis(x, 5)
+    m2, c2, s2 = sm.pca_basis(x, 5)
+    assert np.array_equal(c1, c2) and s1 == s2
+    assert np.allclose(c1.T @ c1, np.eye(5), atol=1e-10)

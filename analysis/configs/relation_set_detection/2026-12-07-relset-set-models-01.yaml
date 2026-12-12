@@ -47,7 +47,6 @@ params:
     alpha_levels: 12   # the density fade is drawn in this many opacity steps (one polyline per run of equal opacity)
     shuffled_auroc_tolerance: 0.05   # the shuffled-label baseline's AUROC must be within this of 0.5
     figsize: [3.0, 3.0]
-  bilinear: null   # low-rank bilinear pair probe (analysis/bilinear_pairs.py): off in this comparison
   # neural set probes (analysis/set_models.py): null = off. Deep sets and a set transformer on the sequence of member activations
   # (projected on the top pca_dim principal directions of the train members), trained on the same train rows as the sum probe.
   # Fold 0 of val_folds document-grouped folds of the train rows is the validation set: early stopping (patience epochs on its log

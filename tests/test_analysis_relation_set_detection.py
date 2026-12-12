@@ -365,7 +365,7 @@ def test_run_end_to_end_on_synthetic_runs(tmp_path, monkeypatch):
          "models": [{"label": "m", "train_run_id": "m-train", "test_run_id": "m-test", "layer": 3}],
          "judges": [{"label": "clef", "judge": "clef", "kind": "conditional", "run_id": "clef-run"},
                     {"label": "jev", "judge": "jev", "kind": "conditional", "run_id": "jev-run"}],
-         "max_docs": None, "selection": None, "bilinear": None, "set_models": None, "run_controls": False, "report": {"n_boot": 20}, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.5}
+         "max_docs": None, "selection": None, "set_models": None, "run_controls": False, "report": {"n_boot": 20}, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.5}
     monkeypatch.setattr(rs, "FIGURES_DIR", tmp_path / "figures")
     monkeypatch.setattr(rs, "report", lambda *a, **k: {})   # one document, one error type here: the report has its own tests below
     m = rs.run({"id": "r1", "seed": 0, "params": p}, runs)
@@ -447,7 +447,7 @@ def test_report_writes_both_reports_and_the_control_drops_only_clean_strict_subs
     for l, f in probs.items():
         sc, _ = rs.cr.score_sample(ev["y"], f)
         metrics.update({f"{l}_test_{k}": v for k, v in sc.items()})
-    p = {"ci_level": 0.95, "bilinear": None, "selection": None, "report": {"n_boot": 20, "methods": {"m1": "one", "m2": "two"},
+    p = {"ci_level": 0.95, "selection": None, "report": {"n_boot": 20, "methods": {"m1": "one", "m2": "two"},
                                        "error_type_names": {"intra_document": "Intra-document", "cross_item": "Cross-item"},
                                        "font": "DejaVu Serif", "white_frac": 0.3, "mesh_pts": 21, "alpha_floor": 0.15, "band_alpha": 0.35, "alpha_levels": 12,
                                        "shuffled_auroc_tolerance": 0.2, "figsize": [3.0, 3.0]}}
@@ -608,7 +608,7 @@ def _corrupted_parents_run_setup(tmp_path, monkeypatch):
          "train_parents": "data/vrdu/line/train.json", "test_parents": "data/vrdu/line/test.json", "ablations": [], "selection": CP,
          "models": [{"label": "m", "train_run_id": "m-train", "test_run_id": "m-test", "layer": 3}],
          "judges": [{"label": "clef", "judge": "clef", "kind": "conditional", "run_id": "clef-run"}],
-         "max_docs": None, "bilinear": None, "set_models": None, "run_controls": False, "report": {"n_boot": 20}, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.5}
+         "max_docs": None, "set_models": None, "run_controls": False, "report": {"n_boot": 20}, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.5}
     monkeypatch.setattr(rs, "FIGURES_DIR", tmp_path / "figures")
     monkeypatch.setattr(rs, "report", lambda *a, **k: {})
     return runs, f_te, ids, p
@@ -663,7 +663,7 @@ def test_report_on_corrupted_parents_skips_pair_check_and_control(tmp_path):
     for l, f in probs.items():
         sc, _ = rs.cr.score_sample(ev["y"], f)
         metrics.update({f"{l}_test_{k}": v for k, v in sc.items()})
-    p = {"ci_level": 0.95, "bilinear": None, "selection": CP, "report": {"n_boot": 20, "methods": {"m1": "one", "m2": "two"},
+    p = {"ci_level": 0.95, "selection": CP, "report": {"n_boot": 20, "methods": {"m1": "one", "m2": "two"},
                                                          "error_type_names": {"intra_document": "Intra-document", "cross_item": "Cross-item"},
                                                          "font": "DejaVu Serif", "white_frac": 0.3, "mesh_pts": 21, "alpha_floor": 0.15, "band_alpha": 0.35,
                                                          "alpha_levels": 12, "shuffled_auroc_tolerance": 0.2, "figsize": [3.0, 3.0]}}
@@ -680,7 +680,7 @@ def test_report_on_corrupted_parents_skips_pair_check_and_control(tmp_path):
         rs.report(ev, probs, metrics, {**p, "selection": None}, 0, fig_dir, out)
 
 
-# ------------------------------------------------------------------------ bilinear pair probe, end to end on planted data
+# ------------------------------------------------------------------------ planted data for the end-to-end set-model runs
 Q_DIM, D_ACT, N_ITEMS, N_TRAIN_DOCS, N_TEST_DOCS = 4, 12, 24, 10, 6
 
 
@@ -744,51 +744,15 @@ def _planted_setup(tmp_path, monkeypatch):
     monkeypatch.setattr(rs.rr, "load_line_data", lambda run_id, runs_root, repo_root: data(out["train"] if "train" in run_id else out["test"]))
     monkeypatch.setattr(rs.er, "run_rows_path", lambda run_id, runs_root, repo_root, dataset: repo / "data" / "vrdu" / "line" / ("train.json" if "train" in run_id else "test.json"))
     monkeypatch.setattr(rs, "FIGURES_DIR", tmp_path / "figures")
-    methods = {"m": "sum", "m_bil_prod": "prod", "m_bil_min": "min", "m_bil_prod_platt": "prod-cal", "m_bil_min_platt": "min-cal"}
+    methods = {"m": "sum"}
     p = {**P, "train_subsets": "data/vrdu/line/train_subsets.json", "test_subsets": "data/vrdu/line/test_subsets.json",
          "train_parents": "data/vrdu/line/train.json", "test_parents": "data/vrdu/line/test.json", "ablations": [], "selection": None,
          "models": [{"label": "m", "train_run_id": "m-train", "test_run_id": "m-test", "layer": 3}], "judges": [],
          "max_docs": None, "set_models": None, "run_controls": True, "prefix_match_rtol": 1e-6, "n_train_label_shuffles": 3, "train_label_shuffle_auroc_tolerance": 0.2,
-         "bilinear": {"pca_dim": 8, "ranks": [1, 4], "l2s": [0.001, 0.01], "cv_folds": 3, "max_iter": 3000, "tol": 1e-6, "platt_C": 1.0},
          "report": {"n_boot": 20, "methods": methods, "error_type_names": {"intra_document": "Intra-document"}, "font": "DejaVu Serif",
                     "white_frac": 0.3, "mesh_pts": 21, "alpha_floor": 0.15, "band_alpha": 0.35, "alpha_levels": 12, "shuffled_auroc_tolerance": 0.2,
                     "figsize": [3.0, 3.0]}}
     return runs, p
-
-
-def test_bilinear_end_to_end_on_planted_pairs(tmp_path, monkeypatch):
-    """PREDICTED BEFORE RUNNING (selection null, all rows): the planted rank-4 interaction is found -- bilinear pair AUROC > 0.95, rank 4
-    chosen, rank 1 clearly worse; everything linear (sum probe, additive [x; y], shuffled labels) is at chance (0.4-0.6); the planted score is
-    symmetric, so the swap barely matters (logit correlation > 0.95); the aggregators separate valid from invalid subsets of ALL sizes (AUROC >
-    0.9); Platt recalibration is monotone (same AUROC); a repeat run is identical."""
-    runs, p = _planted_setup(tmp_path, monkeypatch)
-    m = rs.run({"id": "r1", "seed": 0, "params": p}, runs)
-    assert m["m_bilinear_rank"] == 4 and m["m_pair_auroc"] > 0.95 and m["m_bil_prod_pairs_test_auroc"] == pytest.approx(m["m_pair_auroc"])
-    assert m["m_bil_min_pairs_test_auroc"] == pytest.approx(m["m_pair_auroc"])               # size 2: product == min == the pair probability
-    assert 0.4 < m["m_pairs_test_auroc"] < 0.6                                                  # the linear sum probe on the same pairs
-    assert 0.4 < m["m_control_additive_pair_auroc"] < 0.6 and 0.4 < m["m_control_train_label_shuffle_pair_auroc"] < 0.6
-    assert m["m_ablation_rank1_pair_auroc"] < m["m_pair_auroc"] - 0.05
-    assert m["m_swap_pair_logit_corr"] > 0.95 and abs(m["m_swap_pair_auroc"] - m["m_pair_auroc"]) < 0.03
-    assert m["m_bil_min_test_auroc"] > 0.9 and m["m_bil_prod_test_auroc"] > 0.9 and m["m_test_auroc"] < 0.8
-    assert m["m_bil_prod_platt_test_auroc"] == pytest.approx(m["m_bil_prod_test_auroc"]) and m["m_bil_min_platt_test_auroc"] == pytest.approx(m["m_bil_min_test_auroc"])
-    assert m["m_control_seed_determinism"] == 1.0 and m["m_prefix_match_dev"] == 0.0
-    assert m["m_bil_prod_pairs_n"] == m["m_pairs_n"] < m["m_n"]
-    for stem in ("calibration", "pairs_calibration"):
-        assert (tmp_path / "figures" / "r1" / f"{stem}_intra_document.pdf").stat().st_size > 0
-    m2 = rs.run({"id": "r2", "seed": 0, "params": p}, runs)
-    a, b = np.load(runs / "r1" / "artifacts" / "m_bil_test_predictions.npz"), np.load(runs / "r2" / "artifacts" / "m_bil_test_predictions.npz")
-    assert all(np.array_equal(a[k], b[k]) for k in a.files) and m2["m_bil_min_test_auroc"] == m["m_bil_min_test_auroc"]
-
-
-def test_bilinear_end_to_end_on_planted_pairs_corrupted_parents(tmp_path, monkeypatch):
-    """Same world with ``selection: corrupted_parents``: the evaluated rows are balanced size-2 rows only (the size-3 cell is one-class); the
-    same predictions for pairs hold, and the pair-only set IS the evaluation set."""
-    runs, p = _planted_setup(tmp_path, monkeypatch)
-    m = rs.run({"id": "r3", "seed": 0, "params": {**p, "selection": CP}}, runs)
-    assert m["m_pair_auroc"] > 0.95 and 0.4 < m["m_pairs_test_auroc"] < 0.6 and m["m_bilinear_rank"] == 4
-    assert m["m_n"] == m["m_pairs_n"] and m["m_valid_rate"] == 0.5 and m["test_baseline_fields_auroc"] == pytest.approx(0.5, abs=1e-9)
-    assert m["pairs_test_baseline_fields_auroc"] == pytest.approx(0.5, abs=1e-9)
-    assert m["train_pairs_n_balanced_rows"] == m["train_pairs_n_rows_before"]
 
 
 # ------------------------------------------------------------------------ neural set probes, end to end on planted data
@@ -808,7 +772,7 @@ def test_set_models_end_to_end_on_planted_pairs(tmp_path, monkeypatch):
     thresholds were not changed."""
     runs, p = _planted_setup(tmp_path, monkeypatch)
     methods = {"m": "sum", "m_deepsets": "ds", "m_settf": "st"}
-    p = {**p, "bilinear": None, "set_models": SET_CFG, "report": {**p["report"], "methods": methods}}
+    p = {**p, "set_models": SET_CFG, "report": {**p["report"], "methods": methods}}
     m = rs.run({"id": "s1", "seed": 0, "params": p}, runs)
     assert m["m_settf_test_auroc"] > 0.9 and m["m_deepsets_test_auroc"] > 0.85, (m["m_settf_test_auroc"], m["m_deepsets_test_auroc"])
     assert m["m_deepsets_ablation_linear_test_auroc"] < 0.8 and m["m_test_auroc"] < 0.8
@@ -831,7 +795,7 @@ def test_set_models_without_pca_runs_end_to_end_on_planted_pairs(tmp_path, monke
     model has no ``pca_comps``."""
     runs, p = _planted_setup(tmp_path, monkeypatch)
     methods = {"m": "sum", "m_deepsets": "ds", "m_settf": "st"}
-    p = {**p, "bilinear": None, "set_models": {**SET_CFG, "pca_dim": None}, "report": {**p["report"], "methods": methods}}
+    p = {**p, "set_models": {**SET_CFG, "pca_dim": None}, "report": {**p["report"], "methods": methods}}
     m = rs.run({"id": "s3", "seed": 0, "params": p}, runs)
     assert m["m_set_pca_applied"] == 0.0 and m["m_set_pca_dim"] > 0
     assert m["m_settf_test_auroc"] > 0.9, m["m_settf_test_auroc"]

@@ -38,7 +38,7 @@ params:
   report:
     n_boot: 2000
     # label -> name in the table / legend; the order is the row and legend order and fixes the tab10 colours
-    # the report shows these only (10 = the tab10 limit); the set-transformer and bilinear methods are scored in metrics.json
+    # the report shows these only (10 = the tab10 limit); the set-transformer methods are scored in metrics.json
     methods: {qwen7b_l24: qwen, llama8b_l28: llama, gemma12b_l42: gemma12, gemma31b_l54: gemma31, clef: clef, jev: jev,
               qwen7b_l24_deepsets: qwen-ds, llama8b_l28_deepsets: llama-ds, gemma12b_l42_deepsets: gemma12-ds, gemma31b_l54_deepsets: gemma31-ds}
     error_type_names: {intra_document: Intra-document}
@@ -50,7 +50,6 @@ params:
     alpha_levels: 12   # the density fade is drawn in this many opacity steps (one polyline per run of equal opacity)
     shuffled_auroc_tolerance: 0.05   # the shuffled-label baseline's AUROC must be within this of 0.5
     figsize: [3.0, 3.0]
-  bilinear: null   # low-rank bilinear pair probe (analysis/bilinear_pairs.py): off in this comparison
   # neural set probes (analysis/set_models.py): null = off. Deep sets and a set transformer on the sequence of member activations
   # (projected on the top pca_dim principal directions of the train members), trained on the same train rows as the sum probe.
   # Fold 0 of val_folds document-grouped folds of the train rows is the validation set: early stopping (patience epochs on its log

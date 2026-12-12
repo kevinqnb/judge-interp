@@ -1,7 +1,7 @@
 """Neural set probes on variable-length sequences of member activations (used by ``relation_set_detection.py``).
 
 A subset of m members is the sequence of its members' activations (shown order), each projected to ``pca_dim`` by the
-top principal directions of the TRAIN member activations (``bilinear_pairs.fit_pca``; unsupervised, labels never enter
+top principal directions of the TRAIN member activations (``pca_basis``; unsupervised, labels never enter
 it). ``pca_dim`` null = no projection: the raw activations, centred on the train members and divided by one scalar. Two architectures, both permutation-invariant in the members and blind to padding:
 
   ``deepsets``  (Zaheer et al. 2017)  logit = rho( sum_i phi(x_i) ),  phi / rho MLPs of width ``hidden``. phi's
@@ -13,7 +13,7 @@ it). ``pca_dim`` null = no projection: the raw activations, centred on the train
                 attention with one learned seed (PMA), a linear head. Every attention gets the key padding mask.
                 No positional encoding: the shown order reaches it only through the activations themselves.
 
-Fit (``fit_select``): the TRAIN documents are split by ``bilinear_pairs.doc_folds`` into ``val_folds`` folds; fold 0
+Fit (``fit_select``): the TRAIN documents are split by ``doc_folds`` into ``val_folds`` folds; fold 0
 is the validation set and the rest the fitting set. Every grid point (``hidden`` x ``weight_decay``) is trained with
 AdamW on the logistic loss, mini-batches shuffled by a seeded generator, and early-stopped on the validation log loss
 (``patience`` epochs, best epoch's weights restored). The grid point with the lowest validation loss is kept AS IS (it
@@ -22,18 +22,12 @@ was fitted on the fitting folds only; no refit on all train rows). Deterministic
 """
 from __future__ import annotations
 
-import importlib.util
 import itertools
 import time
-from pathlib import Path
 
 import numpy as np
 import torch
 from torch import nn
-
-_bp_spec = importlib.util.spec_from_file_location("analysis_bilinear_pairs_for_set_models", Path(__file__).parent / "bilinear_pairs.py")
-bp = importlib.util.module_from_spec(_bp_spec)
-_bp_spec.loader.exec_module(bp)   # doc_folds, fit_pca
 
 ARCHS = ("deepsets", "settf")
 CONFIG_KEYS = ("pca_dim", "device", "val_folds", "batch_size", "max_epochs", "patience", "lr", "n_train_label_shuffles",
@@ -204,21 +198,45 @@ def fit_one(arch: str, z: torch.Tensor, idx_fit: np.ndarray, t_fit: np.ndarray, 
     return {"model": model, "val_log_loss": best, "best_epoch": best_epoch, "n_epochs": epoch, "seconds": time.perf_counter() - t0}
 
 
+def doc_folds(docs: np.ndarray, n_folds: int, seed: int) -> np.ndarray:
+    """Fold index per row, whole documents per fold (shuffled by ``seed``)."""
+    uniq = np.unique(docs)
+    assert len(uniq) >= n_folds >= 2, (len(uniq), n_folds)
+    fold_of = dict(zip(np.random.default_rng(seed).permutation(uniq).tolist(), (np.arange(len(uniq)) % n_folds).tolist()))
+    return np.array([fold_of[d] for d in docs.tolist()], dtype=np.int64)
+
+
 def split_fit_val(docs: np.ndarray, n_folds: int, seed: int) -> np.ndarray:
-    """True on the validation rows: fold 0 of ``bilinear_pairs.doc_folds`` (whole train documents, so no document
+    """True on the validation rows: fold 0 of ``doc_folds`` (whole train documents, so no document
     has rows on both sides)."""
-    val = bp.doc_folds(docs, n_folds, seed) == 0
+    val = doc_folds(docs, n_folds, seed) == 0
     assert not (set(docs[val].tolist()) & set(docs[~val].tolist())), "a document on both sides of the validation split"
     return val
 
 
+def pca_basis(x: np.ndarray, k: int) -> tuple[np.ndarray, np.ndarray, float]:
+    """Top-k principal directions of ``x``: ``(mean, comps (d, k), scale)``; ``scale`` = sqrt(mean variance of the k components).
+    Signs are fixed (largest-magnitude loading positive) so the result is deterministic."""
+    assert x.ndim == 2 and 0 < k <= min(x.shape), (x.shape, k)
+    x64 = x.astype(np.float64)
+    mean = x64.mean(axis=0)
+    xc = x64 - mean
+    vals, vecs = np.linalg.eigh(xc.T @ xc / len(xc))
+    order = np.argsort(vals)[::-1][:k]
+    comps = vecs[:, order]
+    comps = comps * np.sign(comps[np.argmax(np.abs(comps), axis=0), np.arange(k)])
+    scale = float(np.sqrt(vals[order].mean()))
+    assert scale > 0 and np.isfinite(scale)
+    return mean, comps, scale
+
+
 def fit_pca(xs: np.ndarray, rows: list[np.ndarray], k: int | None) -> tuple:
-    """``bilinear_pairs.fit_pca`` on the distinct member spans of the given (train) rows. ``k`` None = NO projection:
+    """``pca_basis`` on the distinct member spans of the given (train) rows. ``k`` None = NO projection:
     ``(mean, None, scale)`` with ``scale`` = sqrt(mean per-dimension variance), the same single scalar as the PCA's
     (not a per-dimension standardisation)."""
     x = xs[np.unique(np.concatenate(rows))]
     if k is not None:
-        return bp.fit_pca(x, k)
+        return pca_basis(x, k)
     assert x.ndim == 2 and len(x) > 1, x.shape
     x64 = x.astype(np.float64)
     scale = float(np.sqrt(x64.var(axis=0).mean()))
