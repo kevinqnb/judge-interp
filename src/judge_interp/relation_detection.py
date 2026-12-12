@@ -33,20 +33,8 @@ from judge_interp.row_detection import build_items as _build_items
 from judge_interp.row_detection import run_rows
 
 
-# Role, inputs and field list of ``relation_grouping`` (which appends its own task); not used by ``build_instructions`` here.
-_PREAMBLE = """You are validating the relationships between entities extracted from a document by an information-extraction pipeline. The entities are the values of one record: {record_description}.
-
-You are given:
-1) In ## CONTEXT: the full {context_description}.
-2) In ## EXTRACTED RECORD: the extracted record. It has one line per extracted field, in the form `(entity number) field: value`, each line ending with a newline. A value is a JSON string in double quotes. Fields that were not extracted are not listed. Each string value is followed by one space before its closing quote; that padding space is not part of the value. The closing quote and the newline after it end the entity.
-
-The fields that may appear are:
-{types}
-
-"""
-
 # Entity assignment: each entity is assigned independently to the parent record(s) it belongs to in the document.
-# Standalone (not ``_PREAMBLE``): entities are not assumed to come from one record of the document.
+# Entities are not assumed to come from one record of the document.
 _HEADER = """You are classifying entities extracted from a document by an information-extraction pipeline. Each entity is a value of a data record of this kind: {record_description}. The document may contain many such records. Your job is to assign each given entity to all of the data records it belongs to.
 
 You are given:
