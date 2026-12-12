@@ -60,13 +60,7 @@ READ_FIELDS = ("all", "target_only")
 # Error types whose same-document sources record the swap partner (``exchanged_with``).
 _EXCHANGE_TYPES = ("cross_type", "cross_item")
 # Per-span columns the model side adds.
-# ``prompt_ordinal``: the span's prompt within its row: 0 for every span of a row prompt, the entity's index
-# (0..n-1, in ``field_position`` order) when each entity has its own prompt (``one_entity_per_prompt``).
-_MODEL_KEYS = ("token_index", "token_id", "token_n_chars", "prompt_n_tokens", "prompt_ordinal")
-# Per-span columns of a run with one prompt per (document, field) group (``group_entities_by_field``) only:
-# ``group_ordinal`` (the group's index within its document, in field order), ``entity_index`` (the span's unique
-# entity's position in the group's order, 0-based) and ``group_size`` (unique entities in the group).
-GROUP_KEYS = ("group_ordinal", "entity_index", "group_size")
+_MODEL_KEYS = ("token_index", "token_id", "token_n_chars", "prompt_n_tokens")
 # Per-row measurements of ``judge_row`` (see ``efficiency``); stored in each shard as ``eff_<key>``.
 EFFICIENCY_KEYS = (
     "seconds_prompt", "seconds_trace", "seconds_readout", "seconds_cleanup",
@@ -284,8 +278,7 @@ def select_rows(rows: list[dict], spec: DatasetSpec, split: str, rows_per_stratu
     return sorted(chosen, key=lambda r: _sort_key(r, spec))
 
 
-def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tokenizer, instructions: str, numbered: bool,
-                one_entity_per_prompt: bool) -> list[dict]:
+def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tokenizer, instructions: str, numbered: bool) -> list[dict]:
     """Build one ``RowDetectionLM.collect_rows`` item per selected row.
 
     Args:
@@ -298,9 +291,6 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
             (not ``None``) if and only if the limit is not ``None``.
         instructions: the ``## INSTRUCTIONS:`` text, identical for every item.
         numbered: render each entity line with an ``(n) `` prefix (see ``render_row``).
-        one_entity_per_prompt: give every entity its own prompt. Each item then also has ``entity_queries``, one
-            query per span (the entity's own line, ``numbered`` must be False), and the span offsets are relative to
-            that query; ``query`` is the row's whole rendering, kept for reference and not judged.
 
     Returns:
         Items ordered by ``select_rows``: ``document_id``, ``row_ordinal`` (0-based
@@ -313,8 +303,6 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
         ValueError: tokenizer/limit mismatch, or a context
             longer than ``context_token_limit`` tokens.
     """
-    assert isinstance(one_entity_per_prompt, bool), f"one_entity_per_prompt must be a bool, got {one_entity_per_prompt!r}"
-    assert not (one_entity_per_prompt and numbered), "an entity alone in its prompt has no number: numbered must be False"
     data_root = repo_root / params["data_root"]
     split = params["split"]
     limit = params["context_token_limit"]
@@ -350,24 +338,14 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
         ordinal[doc_id] = j + 1
         rendered = render_row(r, spec, numbered)
         spans = []
-        entity_queries = []
         target = r["patch_target"] if patched_file else None
-        line_start = 0
-        lines = rendered["text"].split("\n")[:-1]
-        assert len(lines) == len(rendered["spans"]), "render_row: lines != spans"
-        for pos, ((f, c0, c1), line) in enumerate(zip(rendered["spans"], lines), start=1):
-            this_start = line_start
-            line_start += len(line) + 1
+        for pos, (f, c0, c1) in enumerate(rendered["spans"], start=1):
             if target is not None and read_fields == "target_only" and f != target:
                 continue
             entry = r["field_errors"][f]
-            if one_entity_per_prompt:
-                # the entity's own line (it ends with the newline that is part of the read token); offsets relative to it
-                assert rendered["text"][this_start:this_start + len(line)] == line and c0 - this_start < len(line)
-                entity_queries.append(line + "\n")
             spans.append({
-                "char_start": c0 - this_start if one_entity_per_prompt else c0,
-                "char_end": c1 - this_start if one_entity_per_prompt else c1,
+                "char_start": c0,
+                "char_end": c1,
                 "dataset": spec.name,
                 "row_ordinal": j,
                 "line_index": -1 if row_index(r, spec) is None else row_index(r, spec),
@@ -394,106 +372,9 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
             "query": rendered["text"],
             "spans": spans,
         }
-        if one_entity_per_prompt:
-            assert len(entity_queries) == len(spans)
-            for q, sp in zip(entity_queries, spans):
-                assert q[sp["char_start"]:sp["char_end"]] == '"' and q.endswith('"\n') and q.count("\n") == 1, q
-            item["entity_queries"] = entity_queries
         items.append(item)
     assert len(items) == len(selected), "row count changed while building items"
     return items
-
-
-# ``entity_order`` of ``group_items``: the order of a group's entities in its prompt.
-ENTITY_ORDERS = ("shuffled", "reversed")
-
-
-def group_items(row_items: list[dict], spec: DatasetSpec, split: str, seed: int, entity_order: str, instructions: str) -> list[dict]:
-    """Regroup row items into one item per ``(document, field)``: all the document's unique entities of one field in one prompt.
-
-    The group of a field is the set of distinct values (raw string equality) that the field takes over the selected
-    rows of the document (so it does not depend on which row a span belongs to). A row item's spans are re-pointed at
-    their entity's line in the group's query; the model reads each unique entity once and the read is broadcast to
-    every span with that value (``RowDetectionLM._judge_document_rows``).
-
-    Order: the distinct values are sorted, shuffled by ``random.Random(sub_seed(seed, dataset, split, document, field,
-    "entity_order"))``, and for ``entity_order == "reversed"`` then reversed (so the control is the exact reverse of
-    ``"shuffled"``). Lines are numbered ``(n) field: value`` from 1 in that order.
-
-    Args:
-        row_items: ``build_items`` output (``numbered=False``, ``one_entity_per_prompt=False``) with their ``query``.
-        spec: the dataset.
-        split: ``"train"`` or ``"test"`` (seeds the order).
-        seed: run seed.
-        entity_order: one of ``ENTITY_ORDERS``.
-        instructions: the group instruction text (replaces the row items').
-
-    Returns:
-        One item per group, ordered by document then ``spec.fields``: ``document_id``, ``row_ordinal`` (the group's
-        index within its document, 0-based), ``instructions``, ``context``, ``query`` (the group's lines), ``spans``
-        (every row span of the group, in ``(row_ordinal, field_position)`` order, with its own ``row_ordinal`` and
-        metadata, ``char_start`` / ``char_end`` at its entity's closing quote), ``entity_spans`` (one
-        ``{"char_start", "char_end"}`` per unique entity, in order) and ``span_entity`` (per span, its entity's index).
-
-    Raises:
-        AssertionError: a row's rendered line disagrees with the group's rendering of the same entity, a span is lost
-            or duplicated, or the row items are not in ``row_ordinal`` order within a document.
-    """
-    assert entity_order in ENTITY_ORDERS, f"entity_order must be one of {ENTITY_ORDERS}, got {entity_order!r}"
-    by_doc: dict[str, list[dict]] = {}
-    for it in row_items:
-        by_doc.setdefault(it["document_id"], []).append(it)
-    out: list[dict] = []
-    for doc_id, doc_rows in by_doc.items():
-        assert [it["row_ordinal"] for it in doc_rows] == list(range(len(doc_rows))), f"{doc_id!r}: row items not in row_ordinal order"
-        assert len({it["context"] for it in doc_rows}) == 1
-        n_spans_doc = 0
-        g = 0
-        for field in spec.fields:
-            members = []   # (row item, span) of this field, in (row_ordinal, field_position) order
-            for it in doc_rows:
-                lines = it["query"].split("\n")
-                for sp in it["spans"]:
-                    if sp["field"] == field:
-                        members.append((it, sp, lines[sp["field_position"] - 1]))
-            if not members:
-                continue
-            values = sorted({sp["value"] for _, sp, _ in members})
-            random.Random(sub_seed(seed, spec.name, split, doc_id, field, "entity_order")).shuffle(values)
-            if entity_order == "reversed":
-                values.reverse()
-            lines, entity_spans, line_of = [], [], {}
-            offset = 0
-            for n, v in enumerate(values, start=1):
-                assert isinstance(v, str), f"{doc_id!r}/{field}: non-str value {v!r}"
-                encoded = json.dumps(v)[:-1] + _PAD + '"'
-                line = f"({n}) {field}: {encoded}"
-                close = offset + len(line) - 1
-                entity_spans.append({"char_start": close, "char_end": close + 1})
-                lines.append(line)
-                line_of[v] = f"{field}: {encoded}"
-                offset += len(line) + 1
-            query = "\n".join(lines) + "\n"
-            for e in entity_spans:
-                assert query[e["char_start"]:e["char_end"]] == '"' and query[e["char_end"]] == "\n"
-            spans, span_entity = [], []
-            for it, sp, row_line in members:
-                assert row_line == line_of[sp["value"]], f"{doc_id!r}/{field}: the row's line {row_line!r} != the group's rendering"
-                e = values.index(sp["value"])
-                spans.append({**sp, "char_start": entity_spans[e]["char_start"], "char_end": entity_spans[e]["char_end"]})
-                span_entity.append(e)
-            assert set(span_entity) == set(range(len(values))), f"{doc_id!r}/{field}: an entity has no span"
-            n_spans_doc += len(spans)
-            out.append({
-                "document_id": doc_id, "row_ordinal": g, "instructions": instructions, "context": doc_rows[0]["context"],
-                "query": query, "spans": spans, "entity_spans": entity_spans, "span_entity": span_entity,
-            })
-            g += 1
-        assert n_spans_doc == sum(len(it["spans"]) for it in doc_rows), f"{doc_id!r}: spans lost or duplicated by grouping"
-    assert sum(len(it["spans"]) for it in out) == sum(len(it["spans"]) for it in row_items)
-    return out
-
-
 
 
 # ----------------------------------------------------------------------
@@ -774,16 +655,10 @@ class RowDetectionLM(RepresentationLM):
             it: an item from ``build_items``.
 
         Returns:
-            Hex digest over model name, ``prefix_cache``, instructions, context and query (an item with
-            ``entity_queries``: those, after a marker).
+            Hex digest over model name, ``prefix_cache``, instructions, context and query.
         """
         h = hashlib.sha256()
-        # an entity-per-prompt item hashes its entity queries (and a marker) instead of the row's whole query
         parts = (self.model_name, f"prefix_cache={self.prefix_cache}", it["instructions"], it["context"], it["query"])
-        if "entity_queries" in it:
-            parts = (*parts[:4], "one_entity_per_prompt", *it["entity_queries"])
-        if "entity_spans" in it:   # the query holds the order; the span -> entity map decides what is stored
-            parts = (*parts[:4], "group_entities_by_field", json.dumps([(sp["row_ordinal"], sp["field_position"], e) for sp, e in zip(it["spans"], it["span_entity"])]))
         for part in parts:
             h.update(part.encode())
             h.update(b"\x00")
@@ -825,24 +700,18 @@ class RowDetectionLM(RepresentationLM):
                 assert it["spans"], f"{doc_id!r}: item with no spans"
                 for sp in it["spans"]:
                     assert set(sp) == {"char_start", "char_end", *self.span_meta_keys}, sorted(sp)
-                if "entity_queries" in it:
-                    assert len(it["entity_queries"]) == len(it["spans"]), f"{doc_id!r}: entity_queries != spans"
-                if "entity_spans" in it:
-                    assert len(it["span_entity"]) == len(it["spans"]) and set(it["span_entity"]) == set(range(len(it["entity_spans"]))), f"{doc_id!r}: span_entity"
-                    assert not ("entity_queries" in it), "an item cannot be both one-entity-per-prompt and a group"
-        assert len({("entity_queries" in it, "entity_spans" in it) for it in items}) == 1, "items are of mixed prompt units (row / entity / group)"
 
         self.n_shards_resumed = 0
         if verify_read_point:
             first = items[0]
             t0 = self.meter.now()
-            self.verify_read_point(first["instructions"], first["context"], first["entity_queries"][0] if "entity_queries" in first else first["query"])
+            self.verify_read_point(first["instructions"], first["context"], first["query"])
             self.verify_seconds = self.meter.now() - t0
 
         for i, doc_id in enumerate(sorted(by_doc)):
             shard = cache_dir / f"{doc_id}.npz"
             fps = [self._item_fingerprint(it) for it in by_doc[doc_id]]
-            n_spans = sum(len(it["spans"]) for it in by_doc[doc_id])   # stored spans (a group run reads fewer: unique entities)
+            n_spans = sum(len(it["spans"]) for it in by_doc[doc_id])
             if shard.is_file():
                 with np.load(shard, allow_pickle=False) as z:
                     if list(z["item_fingerprints"]) == fps and int(z["n_spans"]) == n_spans:
@@ -869,57 +738,23 @@ class RowDetectionLM(RepresentationLM):
             shard: destination ``.npz`` path, written atomically via a temporary file.
         """
         per_layer: dict[int, list[np.ndarray]] = {L: [] for L in self.layers}
-        group_run = "entity_spans" in doc_items[0]
-        cols: dict[str, list] = {k: [] for k in (*_MODEL_KEYS, *(GROUP_KEYS if group_run else ()))}
+        cols: dict[str, list] = {k: [] for k in _MODEL_KEYS}
         meta: dict[str, list] = {k: [] for k in self.span_meta_keys}
         row_eff: list[dict] = []
 
         for it in doc_items:
-            if group_run:   # one prompt for the group; each unique entity is read once and broadcast to its spans
-                res = self.judge_row(it["instructions"], it["context"], it["query"], it["entity_spans"])
-                se = np.asarray(it["span_entity"], dtype=np.int64)
-                assert len(res["token_index"]) == len(it["entity_spans"]) and se.max() < len(it["entity_spans"])
-                row_eff.append(res["efficiency"])
-                for L in self.layers:
-                    per_layer[L].append(res["representations"][L][se])
-                for k in ("token_index", "token_id", "token_n_chars"):
-                    cols[k].extend(res[k][se].tolist())
-                n = len(se)
-                cols["prompt_n_tokens"].extend([res["prompt_n_tokens"]] * n)
-                cols["prompt_ordinal"].extend([0] * n)
-                cols["group_ordinal"].extend([it["row_ordinal"]] * n)
-                cols["entity_index"].extend(se.tolist())
-                cols["group_size"].extend([len(it["entity_spans"])] * n)
-                for sp in it["spans"]:
-                    for k in self.span_meta_keys:
-                        meta[k].append(sp[k])
-                continue
-            if "entity_queries" in it:   # one prompt per entity; all share the instructions + context prefix
-                results = [self.judge_row(it["instructions"], it["context"], q, [sp]) for q, sp in zip(it["entity_queries"], it["spans"])]
-            else:
-                results = [self.judge_row(it["instructions"], it["context"], it["query"], it["spans"])]
-            assert sum(len(r["token_index"]) for r in results) == len(it["spans"])
-            for k_prompt, res in enumerate(results):
-                row_eff.append(res["efficiency"])
-                n = len(res["token_index"])
-                for L in self.layers:
-                    per_layer[L].append(res["representations"][L])
-                for k in ("token_index", "token_id", "token_n_chars"):
-                    cols[k].extend(res[k].tolist())
-                cols["prompt_n_tokens"].extend([res["prompt_n_tokens"]] * n)
-                cols["prompt_ordinal"].extend([k_prompt if "entity_queries" in it else 0] * n)
+            res = self.judge_row(it["instructions"], it["context"], it["query"], it["spans"])
+            assert len(res["token_index"]) == len(it["spans"])
+            row_eff.append(res["efficiency"])
+            for L in self.layers:
+                per_layer[L].append(res["representations"][L])
+            for k in ("token_index", "token_id", "token_n_chars"):
+                cols[k].extend(res[k].tolist())
+            cols["prompt_n_tokens"].extend([res["prompt_n_tokens"]] * len(it["spans"]))
             for sp in it["spans"]:
                 for k in self.span_meta_keys:
                     meta[k].append(sp[k])
 
-        if group_run:   # restore the (row_ordinal, field_position) order the analyses and invariants expect
-            order = np.lexsort((np.asarray(meta["field_position"]), np.asarray(meta["row_ordinal"])))
-            assert len(order) == len(cols["token_index"])
-            for L in self.layers:
-                per_layer[L] = [np.concatenate(per_layer[L], axis=0)[order]]
-            for d in (cols, meta):
-                for k in d:
-                    d[k] = [d[k][i] for i in order]
         payload = {
             "n_spans": np.asarray(len(cols["token_index"]), dtype=np.int64),
             "item_fingerprints": np.asarray(fps, dtype=object).astype("U"),
@@ -952,8 +787,7 @@ class RowDetectionLM(RepresentationLM):
             The dict described in ``collect_rows``, after ``check_row_invariants``.
         """
         rep_blocks: dict[int, list[np.ndarray]] = {L: [] for L in self.layers}
-        group_run = "entity_spans" in next(iter(by_doc.values()))[0]
-        cols: dict[str, list[np.ndarray]] = {k: [] for k in (*_MODEL_KEYS, *(GROUP_KEYS if group_run else ()))}
+        cols: dict[str, list[np.ndarray]] = {k: [] for k in _MODEL_KEYS}
         meta: dict[str, list[np.ndarray]] = {k: [] for k in self.span_meta_keys}
         doc_id_col: list[np.ndarray] = []
         eff_parts: dict[str, list[np.ndarray]] = {k: [] for k in EFFICIENCY_KEYS}
@@ -967,10 +801,8 @@ class RowDetectionLM(RepresentationLM):
                 gpu_names.add(str(z["eff_gpu_name"]))
                 for k in EFFICIENCY_KEYS:
                     eff_parts[k].append(z[f"eff_{k}"])
-                n_doc_prompts = sum(len(it["spans"]) if "entity_queries" in it else 1 for it in by_doc[doc_id])
-                assert [len(p[-1]) for p in eff_parts.values()] == [n_doc_prompts] * len(EFFICIENCY_KEYS), doc_id
-                n_read = sum(len(it["entity_spans"]) if group_run else len(it["spans"]) for it in by_doc[doc_id])
-                assert int(eff_parts["n_spans"][-1].sum()) == n_read, doc_id
+                assert [len(p[-1]) for p in eff_parts.values()] == [len(by_doc[doc_id])] * len(EFFICIENCY_KEYS), doc_id
+                assert int(eff_parts["n_spans"][-1].sum()) == n, doc_id
                 for L in self.layers:
                     rep_blocks[L].append(z[f"rep_{L}"])
                 for k in cols:
@@ -999,16 +831,11 @@ class RowDetectionLM(RepresentationLM):
             if k not in ("representations", "layers"):
                 assert len(v) == n, f"{k}: len {len(v)} != n {n}"
         self.check_invariants(out)
-        if (out["prompt_ordinal"] > 0).any():
-            check_repeated_entities(out)
-        if group_run:
-            check_group_entities(out)
         assert len(gpu_names) == 1, f"shards were measured on different devices: {sorted(gpu_names)}"
         rows = {k: np.concatenate(v, axis=0) for k, v in eff_parts.items()}
         n_prompts = _n_prompts(out)
         assert all(len(v) == n_prompts for v in rows.values()), "efficiency rows != prompts"
-        n_read_total = sum(len(it["entity_spans"]) if group_run else len(it["spans"]) for v in by_doc.values() for it in v)
-        assert int(rows["n_spans"].sum()) == n_read_total and int(rows["prompt_n_tokens"].sum()) > 0
+        assert int(rows["n_spans"].sum()) == n and int(rows["prompt_n_tokens"].sum()) > 0
         out["efficiency"] = {"rows": rows, "gpu_name": gpu_names.pop(), "n_shards_resumed": self.n_shards_resumed}
         return out
 
@@ -1034,67 +861,9 @@ def _prompt_groups(result: dict) -> tuple[np.ndarray, np.ndarray]:
     return uniq, inverse.reshape(-1)
 
 
-def check_repeated_entities(result: dict) -> None:
-    """Known answer of one prompt per entity: an entity's prompt is its document, field and value alone, so spans with the
-    same ``(document, field, value)`` (the same entity in a row and its twin, or in other rows) must have identical
-    representations. Identical inputs and identical cached prefix: bitwise, or the run is not deterministic.
-
-    Raises:
-        AssertionError: no entity occurs twice (the check would test nothing), or a repeated entity's reads differ.
-    """
-    key = np.char.add(np.char.add(np.char.add(result["doc_ids"], "\x00"), result["field"].astype(str)),
-                      np.char.add("\x00", result["value"].astype(str)))
-    _, inv, counts = np.unique(key, return_inverse=True, return_counts=True)
-    inv = inv.reshape(-1)
-    assert (counts > 1).any(), "no entity occurs twice: the repeated-entity check has nothing to compare"
-    first = np.unique(inv, return_index=True)[1]
-    for L, x in result["representations"].items():
-        assert np.array_equal(x, x[first][inv]), f"layer {L}: the same entity (document, field, value) has different representations"
-
-
-def check_group_entities(result: dict) -> None:
-    """Known answers of a group run (one prompt per ``(document, field)``, each unique entity read once).
-
-    Per ``(document, group_ordinal)``: one field and one ``group_size``; ``entity_index`` covers ``0..group_size-1``;
-    an entity index has one value, and a value one entity index; every span of the group has the same prompt length
-    and the spans of one entity have bitwise-identical representations. A ``(document, field)`` is one group.
-
-    Raises:
-        AssertionError: any of the above fails.
-    """
-    doc, g, e = result["doc_ids"], result["group_ordinal"], result["entity_index"]
-    gkey = np.char.add(np.char.add(doc, "|"), g.astype(str))
-    ekey = np.char.add(np.char.add(gkey, "|"), e.astype(str))
-    for name, key in (("group", gkey), ("entity", ekey)):
-        u, first, inv = np.unique(key, return_index=True, return_inverse=True)
-        inv = inv.reshape(-1)
-        cols = ("field", "group_size", "prompt_n_tokens") if name == "group" else ("value", "token_index")
-        for c in cols:
-            assert (result[c] == result[c][first][inv]).all(), f"{c} is not constant within a {name}"
-        if name == "entity":
-            for L, x in result["representations"].items():
-                assert np.array_equal(x, x[first][inv]), f"layer {L}: the spans of one entity have different representations"
-    ug, first_g, inv_g = np.unique(gkey, return_index=True, return_inverse=True)
-    dfield = np.char.add(np.char.add(doc, "|"), result["field"].astype(str))
-    assert len(np.unique(dfield)) == len(ug), "a (document, field) is split over several groups, or a group mixes fields"
-    n_ent = np.zeros(len(ug), dtype=np.int64)
-    for gi in range(len(ug)):
-        es = np.unique(e[inv_g.reshape(-1) == gi])
-        assert (es == np.arange(len(es))).all() and len(es) == result["group_size"][first_g[gi]], f"group {ug[gi]}: entity_index is not 0..group_size-1"
-        n_ent[gi] = len(es)
-    vk = np.char.add(np.char.add(dfield, "\x00"), result["value"].astype(str))
-    assert len(np.unique(vk)) == len(np.unique(ekey)), "a (document, field, value) has several entity indices"
-
-
 def _n_prompts(result: dict) -> int:
-    """Number of prompts: ``(document, row_ordinal, prompt_ordinal)`` triples (one per row, or one per entity), or, in a
-    group run (``group_ordinal`` present), ``(document, group_ordinal)`` pairs (one per field group)."""
-    if "group_ordinal" in result:
-        key = np.char.add(np.char.add(result["doc_ids"], "|"), result["group_ordinal"].astype(str))
-        return int(len(np.unique(key)))
-    key = np.char.add(np.char.add(np.char.add(result["doc_ids"], "|"), result["row_ordinal"].astype(str)),
-                      np.char.add("|", result["prompt_ordinal"].astype(str)))
-    return int(len(np.unique(key)))
+    """Number of prompts: ``(document, row_ordinal)`` pairs (one per row)."""
+    return int(len(_prompt_groups(result)[0]))
 
 
 def check_row_invariants(result: dict) -> None:
@@ -1144,19 +913,6 @@ def check_row_invariants(result: dict) -> None:
     assert (ret == ret[first][inv]).all(), "row_error_type is not constant within a prompt"
     assert (rot[~label_valid] == ret[~label_valid]).all(), "invalid span's error type != its row's"
     assert (rot[label_valid] == "").all(), "valid span with a field_error_type"
-
-    # prompt_ordinal: all 0 within a row (one prompt for the row) or 0..n-1 in field_position order (one prompt per entity);
-    # every row of more than one span must agree on which.
-    po = result["prompt_ordinal"]
-    own = np.zeros(len(po), dtype=bool)   # spans of rows with an ordinal other than 0
-    for g in range(n_groups):
-        m = np.flatnonzero(inv == g)
-        o = po[m][np.argsort(result["field_position"][m], kind="stable")]
-        if len(m) > 1:
-            own[m] = bool((o != 0).any())
-            assert (o == np.arange(len(m))).all() or (o == 0).all(), f"prompt_ordinal of a row is neither all 0 nor 0..n-1: {o.tolist()}"
-    multi = np.bincount(inv, minlength=n_groups)[inv] > 1
-    assert len(set(own[multi].tolist())) <= 1, "some rows have one prompt per entity and some do not"
 
     pos = result["field_position"]
     order = np.argsort(inv, kind="stable")
@@ -1250,10 +1006,8 @@ def write_efficiency(run_dir: Path, rlm: "RowDetectionLM", result: dict, npz_pat
         Flat scalar metrics, all prefixed ``eff_``.
     """
     rows = result["efficiency"]["rows"]
-    # n_read: spans the model read (unique entities of a group run); n_spans: spans stored (one per entity occurrence
-    # in a row; equal to n_read except in a group run, where a read is broadcast to every span of the same entity).
     n_prompts, n_read, n_spans = len(rows["n_spans"]), int(rows["n_spans"].sum()), len(next(iter(result["representations"].values())))
-    assert n_read == n_spans or "group_ordinal" in result, "spans read != spans stored outside a group run"
+    assert n_read == n_spans, "spans read != spans stored"
     m: dict = {"eff_n_prompts": n_prompts, "eff_n_read_spans": n_read, "eff_n_shards_resumed": result["efficiency"]["n_shards_resumed"]}
     for k in ("seconds_prompt", "seconds_trace", "seconds_readout", "seconds_cleanup"):
         m.update(eff.column_stats(f"eff_{k}", rows[k]))

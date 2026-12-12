@@ -267,7 +267,6 @@ def _fake_result():
         "field_position": np.array([1, 2, 3, 1, 2, 3]),
         "token_id": np.array([1, 1, 1, 1, 1, 1]),
         "prompt_n_tokens": np.array([10] * 3 + [12] * 3),
-        "prompt_ordinal": np.zeros(6, dtype=int),
     }
 
 
@@ -289,37 +288,3 @@ def test_invariants_accept_good_and_reject_bad():
         bad = {**r, key: val}
         with pytest.raises(AssertionError):
             rr.check_row_invariants(bad)
-
-
-# ---------------------------------------------------------------- entity-mode read-out (row_detection; removed in the next cleanup step)
-
-
-def _entity_result():
-    r = _fake_result()
-    r["prompt_ordinal"] = np.array([0, 1, 2, 0, 1, 2])
-    return r
-
-
-def test_entity_mode_invariants_and_metrics():
-    r = _entity_result()
-    rr.check_row_invariants(r)
-    m = rr.compute_metrics(r, LINE)
-    assert (m["n_rows"], m["n_prompts"], m["n_spans"]) == (2, 6, 6)
-    assert rr.compute_metrics(_fake_result(), LINE)["n_prompts"] == 2
-    for bad in (np.array([0, 1, 1, 0, 1, 2]), np.array([0, 1, 2, 0, 0, 0])):   # not 0..n-1, and modes mixed across rows
-        with pytest.raises(AssertionError):
-            rr.check_row_invariants({**r, "prompt_ordinal": bad})
-
-
-def test_repeated_entities_must_have_identical_reads():
-    from judge_interp.row_detection import check_repeated_entities
-    x = np.arange(12, dtype=np.float32).reshape(4, 3)
-    r = {"doc_ids": np.array(["d", "d", "d", "e"]), "field": np.array(["a", "a", "b", "a"]), "value": np.array(["1", "1", "1", "1"]),
-         "representations": {0: x.copy()}}
-    r["representations"][0][1] = r["representations"][0][0]
-    check_repeated_entities(r)                       # spans 0 and 1 are one entity and agree
-    r["representations"][0][1] += 1e-6
-    with pytest.raises(AssertionError, match="different representations"):
-        check_repeated_entities(r)
-    with pytest.raises(AssertionError, match="nothing to compare"):
-        check_repeated_entities({**r, "value": np.array(["1", "2", "3", "4"])})

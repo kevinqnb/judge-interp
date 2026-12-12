@@ -233,7 +233,6 @@ def _fake_result():
         "field_position": np.array([1, 2, 3, 1, 2, 3]),
         "token_id": np.array([1, 1, 1, 1, 1, 1]),
         "prompt_n_tokens": np.array([10] * 3 + [12] * 3),
-        "prompt_ordinal": np.zeros(6, dtype=int),
     }
 
 
@@ -270,7 +269,6 @@ def _patched_result(target_only):
                    field=["advertiser", "property", "product"], token_id=[1] * 3, prompt_n_tokens=[12] * 3, row_ordinal=[2] * 3)
     n = len(add["row_k"])
     add["doc_ids"] = ["d"] * n
-    add["prompt_ordinal"] = [0] * n
     return {k: np.concatenate([v, np.array(add[k])]) for k, v in r.items()}
 
 

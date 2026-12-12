@@ -97,7 +97,7 @@ def build_items(spec: DatasetSpec, params: dict, seed: int, repo_root: Path, tok
         ValueError: ``spec`` does not support the relation tasks, or as in
             ``row_detection.build_items``.
     """
-    return _build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec), numbered=True, one_entity_per_prompt=False)
+    return _build_items(spec, params, seed, repo_root, tokenizer, build_instructions(spec), numbered=True)
 
 
 class RelationDetectionLM(RowDetectionLM):
