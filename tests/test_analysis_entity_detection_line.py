@@ -1,12 +1,12 @@
 """Unit tests for the line-dataset path of analysis/entity_detection.py (``line_span_pairs``), on the
 hand-built relation_detection_mini line fixture (see tests/test_analysis_relation_detection.py for its items).
 
-Samples (an invalid sample and its twin each; one span per shown field):
-    intra_document:m5:k2  doc-a  end date and sub_amount corrupted; channel, desc, start date kept
-    cross_item:m3:k2      doc-a  sub_amount and channel swapped; end date kept
-    intra_document:m2:k1  doc-a  channel corrupted; end date kept
-    cross_item:m2:k2      doc-b  desc and channel swapped
--> 7 matched entity pairs (intra_document 3, cross_item 4) and 5 kept/clean (still-valid) pairs.
+Samples (an invalid sample and its twin each; one span per shown field; full-length -07 pairs):
+    intra_document:k2  doc-a  5 fields shown; end date and sub_amount corrupted; channel, desc, start date kept
+    cross_item:k2      doc-a  5 fields shown; channel and sub_amount swapped; desc, start, end date kept
+    intra_document:k1  doc-a  4 fields shown (no desc); channel corrupted; start, end date, sub_amount kept
+    cross_item:k2      doc-b  5 fields shown; channel and desc swapped; start, end date, sub_amount kept
+-> 7 matched entity pairs (intra_document 3, cross_item 4) and 12 kept/clean (still-valid) pairs (3 per sample).
 """
 from __future__ import annotations
 
@@ -47,9 +47,10 @@ def pairs_of(rows=ROWS, split_rows=None):
 
 def test_matched_pairs_hand_worked():
     s, z = pairs_of()
-    assert len(z["inv"]) == 7 and len(z["kept"]) == 5
+    assert len(z["inv"]) == 7 and len(z["kept"]) == 12
     assert sorted(z["error_type"].tolist()) == ["cross_item"] * 4 + ["intra_document"] * 3
-    assert not z["null_fill"].any()
+    # line_span_pairs no longer returns ``null_fill`` (91be68a); the fixture's corruptions are all real values
+    assert not any(e["source"]["null_fill"] for r in ROWS for e in r["field_errors"].values() if e)
     for a, b in zip(z["inv"], z["val"]):
         assert s["field"][a] == s["field"][b] and s["pair_id"][a] == s["pair_id"][b]
         assert not s["label_valid"][a] and s["label_valid"][b] and s["value"][a] != s["value"][b]
@@ -61,13 +62,13 @@ def test_kept_spans_are_the_uncorrupted_ones_with_identical_twin_values():
     for a, b in zip(z["kept"], z["clean"]):
         assert s["label_valid"][a] and s["label_valid"][b] and s["value"][a] == s["value"][b]
         assert s["row_error_type"][a] != "" and s["row_error_type"][b] == ""
-    assert sorted(z["kept_error_type"].tolist()) == ["cross_item"] + ["intra_document"] * 4
+    assert sorted(z["kept_error_type"].tolist()) == ["cross_item"] * 6 + ["intra_document"] * 6
 
 
 def test_each_pair_carries_its_cell_and_k():
     s, z = pairs_of()
     cells = z["cell"].tolist()
-    assert [cells.count(c) for c in ("intra_document:m5:k2", "cross_item:m3:k2", "intra_document:m2:k1", "cross_item:m2:k2")] == [2, 2, 1, 2]
+    assert [cells.count(c) for c in ("intra_document:k2", "cross_item:k2", "intra_document:k1")] == [2, 4, 1]   # cross_item:k2 holds doc-a and doc-b
     assert sorted(z["k"].tolist()) == [1, 2, 2, 2, 2, 2, 2]
 
 

@@ -3,13 +3,14 @@
 
 Line items:  doc-a li0 = {7, Movie, 01/05/20, 01/10/20, $100.00}; li1 = {8, null, 01/11/20, 01/20/20, $250.00};
                    li2 = {8, News, 01/21/20, 01/31/20, $400.00};   doc-b li0 = {9, Weather, 02/02/20, 02/09/20, $300.00}
-Samples (each an invalid sample and its twin; one prompt per sample, spans in shown order):
-    intra_document:m5:k2  doc-a li0, all five; end date <- li1 (01/20/20), sub_amount <- li2 ($400.00)
+Samples (each an invalid sample and its twin; one prompt per sample, spans in shown order; full-length -07 pairs):
+    intra_document:k2  doc-a li0, all five; end date <- li1 (01/20/20), sub_amount <- li2 ($400.00)
         10 field pairs: (CH, DESC), (CH, SD), (DESC, SD) are still li0's -> context; the other 7 are invalid
-    cross_item:m3:k2      doc-a li0 [AMT, CH, ED], CH <-> AMT: all 3 field pairs invalid
-    intra_document:m2:k1  doc-a li1 [ED, CH], CH <- li0's "7": (CH, ED) = (7, 01/20/20) is no item's -> invalid
-    cross_item:m2:k2      doc-b [DESC, CH] swapped: (CH, DESC) invalid
--> 12 matched field pairs (each with the twin's same pair), 3 context pairs.
+    cross_item:k2      doc-a li0, all five; CH <-> AMT swapped: the 3 pairs among DESC, SD, ED are context, the other 7 invalid
+    intra_document:k1  doc-a li1, four shown [CH, SD, ED, AMT] (DESC is null); CH <- li0's "7": the 3 pairs with CH are
+        invalid, (SD, ED), (SD, AMT), (ED, AMT) are context
+    cross_item:k2      doc-b, all five; CH <-> DESC swapped: the 7 pairs with CH or DESC invalid, (SD, ED), (SD, AMT), (ED, AMT) context
+-> 24 matched field pairs (7 + 7 + 3 + 7, each with the twin's same pair), 12 context pairs (3 per sample).
 """
 from __future__ import annotations
 
@@ -83,27 +84,31 @@ def test_group_rows_keeps_shown_order_and_rejects_a_mixed_sample():
 
 def test_matched_pairs_hand_worked():
     s, z = pairs_of()
-    assert len(z["inv_i"]) == 12 and len(z["ctx_inv_i"]) == 3
+    assert len(z["inv_i"]) == 24 and len(z["ctx_inv_i"]) == 12
     assert z["n_samples"] == 8 and z["n_invalid_samples_without_invalid_pair"] == 0
     cells = z["cell"].tolist()
-    assert [cells.count(c) for c in ("intra_document:m5:k2", "cross_item:m3:k2", "intra_document:m2:k1", "cross_item:m2:k2")] == [7, 3, 1, 1]
-    ctx = {rr.PAIRS[p] for p in z["ctx_pair"]}
-    assert ctx == {(CH, DESC), (CH, SD), (DESC, SD)} and set(z["ctx_cell"].tolist()) == {"intra_document:m5:k2"}
+    assert [cells.count(c) for c in ("intra_document:k2", "cross_item:k2", "intra_document:k1")] == [7, 14, 3]   # cross_item:k2: doc-a and doc-b
+    ctx_cells = z["ctx_cell"].tolist()
+    assert [ctx_cells.count(c) for c in ("intra_document:k2", "cross_item:k2", "intra_document:k1")] == [3, 6, 3]
+    ctx = {c: {rr.PAIRS[p] for p, cc in zip(z["ctx_pair"], ctx_cells) if cc == c} for c in set(ctx_cells)}
+    assert ctx == {"intra_document:k2": {(CH, DESC), (CH, SD), (DESC, SD)},
+                   "cross_item:k2": {(DESC, SD), (DESC, ED), (SD, ED), (SD, AMT), (ED, AMT)},   # doc-a's three and doc-b's three, (SD, ED) in both
+                   "intra_document:k1": {(SD, ED), (SD, AMT), (ED, AMT)}}
     # each member: invalid spans in the invalid sample, the same fields (in canonical order) in the twin
     for a, b, c, d, p in zip(z["inv_i"], z["inv_j"], z["val_i"], z["val_j"], z["pair"]):
         assert (s["field"][a], s["field"][b]) == (s["field"][c], s["field"][d]) == rr.PAIRS[p]
         assert s["pair_id"][a] == s["pair_id"][c] and s["row_error_type"][a] != "" and s["row_error_type"][c] == ""
     st = rr.stack(z)
-    assert st["y"].sum() == 12 and len(st["y"]) == 24 and (st["cell"][:12] == st["cell"][12:]).all()
+    assert st["y"].sum() == 24 and len(st["y"]) == 48 and (st["cell"][:24] == st["cell"][24:]).all()
 
 
 def test_pair_features_concatenate_in_canonical_field_order():
     s, z = pairs_of()
     st = rr.stack(z)
     f = rr.pair_features(s["X"], st)
-    assert f.shape == (24, 4)
-    # cross_item m3: shown [AMT, CH, ED]; the (CH, AMT) pair is [X[CH span], X[AMT span]]
-    k = next(n for n in range(24) if rr.PAIRS[st["pair"][n]] == (CH, AMT) and st["cell"][n] == "cross_item:m3:k2" and not st["y"][n])
+    assert f.shape == (48, 4)
+    # cross_item:k2: the (CH, AMT) pair is [X[CH span], X[AMT span]] whatever the shown order
+    k = next(n for n in range(48) if rr.PAIRS[st["pair"][n]] == (CH, AMT) and st["cell"][n] == "cross_item:k2" and not st["y"][n])
     assert s["field"][st["i"][k]] == CH and f[k].tolist() == [*s["X"][st["i"][k]], *s["X"][st["j"][k]]]
 
 

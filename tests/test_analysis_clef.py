@@ -118,7 +118,7 @@ def test_samples_run_on_minimal_pairs(tmp_path):
     assert ev["y"].tolist() == [False] * 4 + [True] * 4 and (ev["cell"][:4] == ev["cell"][4:]).all()
     m = ac.analyse_run("o", run, ev, {"bss_ref_rate": 0.5}, P, tmp_path / "fig", 0)
     assert m["test_auroc"] == 1.0 and m["test_baseline_size_auroc"] == 0.5
-    assert m["test_n_cross_item"] == 4 and m["test_n_intra_document:m5:k2"] == 2 and m["test_detect_intra_document"] == 1.0
+    assert m["test_n_cross_item"] == 4 and m["test_n_intra_document:k2"] == 2 and m["test_n_cross_item:k2"] == 4 and m["test_detect_intra_document"] == 1.0
 
 
 def test_samples_run_refuses_a_broken_pair(tmp_path):
