@@ -1,0 +1,8 @@
+{
+  "llama8b_l28": {
+    "feature_seconds": 0.8677175280172378,
+    "fit_seconds": 4.971733618993312,
+    "n_train": 35036,
+    "n_features": 4096
+  }
+}

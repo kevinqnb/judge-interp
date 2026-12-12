@@ -1,0 +1,26 @@
+{
+  "qwen7b_l24": {
+    "feature_seconds": 0.5134728470002301,
+    "fit_seconds": 16.197791840007994,
+    "n_train": 35036,
+    "n_features": 3584
+  },
+  "llama8b_l28": {
+    "feature_seconds": 0.739858872955665,
+    "fit_seconds": 2.7648694540257566,
+    "n_train": 35036,
+    "n_features": 4096
+  },
+  "gemma12b_l42": {
+    "feature_seconds": 0.6730020500253886,
+    "fit_seconds": 4.531376606959384,
+    "n_train": 35036,
+    "n_features": 3840
+  },
+  "gemma31b_l54": {
+    "feature_seconds": 0.9562878069700673,
+    "fit_seconds": 7.205999047961086,
+    "n_train": 35036,
+    "n_features": 5376
+  }
+}

@@ -5,6 +5,13 @@ __pycache__/
 
 # Regenerable analysis output
 analysis/figures/
+# Plumbing / scratch analysis runs (the real results in analysis/results/ are committed)
+analysis/results/*-smoke-*/
+analysis/results/zz-*/
+analysis/results/r[123]/
+analysis/results/s[123]/
+analysis/results/as-tested/
+analysis/results/wider-longer/
 
 # C extensions
 *.so

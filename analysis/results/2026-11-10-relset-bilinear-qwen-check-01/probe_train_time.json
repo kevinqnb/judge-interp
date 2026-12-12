@@ -1,0 +1,8 @@
+{
+  "qwen7b_l24": {
+    "feature_seconds": 0.0967239250021521,
+    "fit_seconds": 6.802708992996486,
+    "n_train": 6632,
+    "n_features": 3584
+  }
+}
