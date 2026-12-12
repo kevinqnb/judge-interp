@@ -1,7 +1,7 @@
 # Evaluation
 
-How entity detection and relation detection are scored. Code: `entity_detection.py`, `relation_set_detection.py`,
-`relation_pair_detection.py` (full details in their docstrings); datasets: `data/vrdu/README.md`.
+How entity detection and relation detection are scored. Code: `entity_detection.py`, `relation_set_detection.py`
+(with `set_models.py` and `relation_set_kind_auroc.py`), `relation_pair_detection.py` (full details in their docstrings); datasets: `data/vrdu/README.md`.
 
 **Methods.** All are scored on the same test items, with the same code path.
 - *Probes* (per model): logistic regression on hidden-state activations, trained on train-run activations, scored on test.
@@ -54,10 +54,20 @@ set's own valid rate.
   the config seed to equal valid and invalid counts in every (error type, field set) cell. Cells with one class are
   dropped. On the test side the draw is made from the common set, so every method is scored on exactly the same
   balanced rows. Twin diagnostics and the control report are skipped (no clean parents).
+- `corrupted_parents_intra_document`: the same, for parents with error type `intra_document` only (balanced per field
+  set). The current relation-detection runs use this.
 
 **Probe.** Logistic regression on the sum of the subset members' activations (last token of the value, in the parent's
 prompt, per-document mean-centred). Ablations: `last` (the member shown last) and `context` (the sum of the others). A
 judge sees only the subset; a probe's member has attended to every field shown before it in the parent.
+
+**Set probes** (`params.set_models`, null = off). Deep sets and a set transformer on the sequence of member activations,
+trained on the same train rows as the sum probe, early-stopped on held-out train documents. Member reversal and padding
+leave the logits unchanged (asserted); with `run_controls`, train-label shuffle and seed determinism; optional linear
+ablation of deep sets.
+
+**Row-kind AUROC** (`relation_set_kind_auroc.py`): read-only post-processing of a finished run, each valid row kind
+against the invalid rows.
 
 **Strata.** Error type, cell, size, corrupted members, parent validity, and row kind:
 `invalid`; `clean_parent`; `corrupted_member` (valid despite a corrupted member); `hidden` / `visible` (valid, no
@@ -66,8 +76,8 @@ With `selection: null`, a context diagnostic compares each valid row of a corrup
 clean parent.
 
 **Controls.**
-- Structure baseline (all methods): a probe on the field set. AUROC exactly 0.5 under `corrupted_parents` (asserted);
-  only reported under `null`.
+- Structure baseline (all methods): a probe on the field set. AUROC exactly 0.5 under either `corrupted_parents` mode
+  (asserted); only reported under `null`.
 - Train-label shuffle: AUROC ~ 0.5 (asserted, probes only).
 - Seed determinism (asserted, probes only).
 - `hidden` prefix known answer: a hidden row's features equal its twin's up to `prefix_match_rtol` (asserted, probes only).
@@ -89,7 +99,8 @@ relation criteria. `relation_pair_values`: `("value", "value ")` pairs, relatedn
 orientation. Variants of one model are separate methods on the same pairs; `comparisons` adds a document-bootstrap
 interval of their AUROC difference.
 
-**Behavioural answers** (`answers`). `relation_pair_answer` runs: the model's own constrained `true` / `false` answer
+**Behavioural answers** (`answers`). Existing `relation_pair_answer` runs only (the task that produced them is removed;
+tag `pre-relation-cleanup`): the model's own constrained `true` / `false` answer
 per pair in one of the two prompts (its earlier answers fed back, never the labels); P(true) from the answer logits.
 Scored like a judge on the same pairs; the pair layout must equal the probes'.
 

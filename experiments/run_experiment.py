@@ -22,9 +22,9 @@ Tasks
 -----
 ``entity_detection`` (``judge_interp.entity_detection``): one prompt per selected
     dataset row, with the hidden state read at each non-null entity's closing quote.
-``relation_detection`` (``judge_interp.relation_detection``): the same read-out with
-    instructions asking whether a row's values belong to the same item; the dataset must
-    have ``supports_relation``.
+``relation_detection`` (``judge_interp.relation_detection``): the same read-out with numbered
+    entities and instructions to assign each entity to the data record(s) of the document it
+    belongs to; the dataset must have ``supports_relation``.
 ``relation_pair_detection`` (``judge_interp.relation_pair_detection``): one prompt per row listing every
     pair of its entities (seeded order), the hidden state read at the end of each pair line; labels from
     the size-2 rows of ``params.subsets_path``. A paired dataset with ``supports_relation`` only.
