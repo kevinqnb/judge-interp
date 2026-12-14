@@ -1,0 +1,31 @@
+id: 2026-11-19-clef-subject-pack10-test-01
+project: judge-interp
+task: clef_relation_conditional
+description: >-
+  PACKING, FULL TEST (each document's samples are shuffled with the run seed before packing: pack_shuffle true): all 35366 test subsets (23795 valid), common-subject instructions; paired sample by sample with 2026-11-10-clef-subject-subsets-test-01 (the original prompt) and 2026-11-19-clef-subject-state-test-01 (step 1). Layout 'pack10': step 2: the entities are in the question and up to 10 samples of a document (never two of one pair_id) share one record. Same samples file and params as the other layouts of this ladder, so the layouts are paired sample by sample. Samples: experiments/clef-samples/conditional-test-subsets.json.
+seed: 0
+params:
+  data_root: data
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  model_config: experiments/model-configs/clef.yaml
+  device: cuda
+  overlong_docs: exclude
+  context_control: none
+  instruction_placement: state
+  values_in_question: true
+  max_questions_per_record: 10
+  pack_distinct_key: pair_id
+  pack_shuffle: true   # each document's samples are shuffled (run seed) before packing
+  determinism_check_n: 5
+  known_answer_check: true
+  samples_path: experiments/clef-samples/conditional-test-subsets.json
+
+  # -- experiments/submit.sh resources --
+  # gpu_type is pinned to L40S for every run in this group so runtimes are comparable across
+  # models and Clef; walltime is ~2x the tiny-test estimate (2026-10-25-*-tiny-0*: ~0.5 s/prompt
+  # for the representation models, 0.7-1.2 s/record for Clef). Shards resume if a job is killed.
+  gpu_type: L40S
+  gpu_memory: 48G
+  gpu_c: 8.9
+  omp: 8
+  walltime: "12:00:00"

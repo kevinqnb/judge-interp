@@ -7,6 +7,7 @@ requires-python = ">=3.12"
 dependencies = [
     "numpy>=1.26.0",
     "pyyaml>=6.0.3",
+    "typesafe-sdk>=0.7.5",
 ]
 
 [project.optional-dependencies]
@@ -16,6 +17,7 @@ gpu = [
     "nnsight==0.5.11",
     "nnterp>=1.2.1",
     "torch>=2.4.0",
+    "torchvision>=0.29.1",
     "transformers>=4.51.0",
 ]
 
@@ -25,7 +27,10 @@ analysis = [
     "ipykernel>=6.29.0",
     "matplotlib>=3.9.0",
     "pandas>=2.2.0",
+    "relplot>=1.0.3",
     "scikit-learn>=1.5.0",
+    # neural set probes (analysis/set_models.py), CPU
+    "torch>=2.4.0",
 ]
 
 [dependency-groups]

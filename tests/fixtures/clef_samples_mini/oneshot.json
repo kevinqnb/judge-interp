@@ -1,0 +1,92 @@
+[
+ {
+  "sample_id": "o1",
+  "document_id": "doc-a",
+  "error_type": "",
+  "pair_id": "p5",
+  "cell": "intra_document:m3:k1",
+  "label_valid": true,
+  "entities": [
+   {
+    "field": "sub_amount",
+    "value": "$100.00",
+    "valid": true
+   },
+   {
+    "field": "channel",
+    "value": "7",
+    "valid": true
+   },
+   {
+    "field": "program_desc",
+    "value": "Movie",
+    "valid": true
+   }
+  ]
+ },
+ {
+  "sample_id": "o2",
+  "document_id": "doc-a",
+  "error_type": "intra_document",
+  "pair_id": "p6",
+  "cell": "intra_document:m2:k1",
+  "label_valid": false,
+  "entities": [
+   {
+    "field": "channel",
+    "value": "9",
+    "valid": false
+   },
+   {
+    "field": "program_start_date",
+    "value": "01/11/20",
+    "valid": true
+   }
+  ]
+ },
+ {
+  "sample_id": "o3",
+  "document_id": "doc-b",
+  "error_type": "",
+  "pair_id": "p7",
+  "cell": "cross_item:m2:k2",
+  "label_valid": true,
+  "entities": [
+   {
+    "field": "program_end_date",
+    "value": "02/09/20",
+    "valid": true
+   },
+   {
+    "field": "program_start_date",
+    "value": "02/02/20",
+    "valid": true
+   }
+  ]
+ },
+ {
+  "sample_id": "o4",
+  "document_id": "doc-a",
+  "error_type": "intra_document",
+  "pair_id": "p8",
+  "cell": "intra_document:m3:k2",
+  "label_valid": false,
+  "entities": [
+   {
+    "field": "program_end_date",
+    "value": "01/20/20",
+    "valid": false
+   },
+   {
+    "field": "sub_amount",
+    "value": "$250.00",
+    "valid": false
+   },
+   {
+    "field": "channel",
+    "value": "7",
+    "valid": true
+   }
+  ]
+ }
+]

@@ -5,6 +5,13 @@ __pycache__/
 
 # Regenerable analysis output
 analysis/figures/
+# Plumbing / scratch analysis runs (the real results in analysis/results/ are committed)
+analysis/results/*-smoke-*/
+analysis/results/zz-*/
+analysis/results/r[123]/
+analysis/results/s[123]/
+analysis/results/as-tested/
+analysis/results/wider-longer/
 
 # C extensions
 *.so
@@ -222,6 +229,18 @@ __marimo__/
 notes
 CLAUDE.local.md
 
-# VRDU dataset: structured files (directory.json, main/, line/) are committed;
-# the regenerable OCR text is not — rebuild with scripts/build_vrdu_dataset.py.
+# VRDU dataset: the base files, directory.json and {main,line}_build.json are committed; the
+# regenerable OCR text and the large row files are not. Rebuild with data/vrdu/build_vrdu_dataset.py
+# (ocr/), build_vrdu_main.py and build_vrdu_line.py; the committed *_build.json hold their sha256.
 /data/vrdu/ocr/
+/data/vrdu/main/train.json
+/data/vrdu/main/test.json
+/data/vrdu/main/train_eval.json
+/data/vrdu/main/test_eval.json
+/data/vrdu/line/train.json
+/data/vrdu/line/test.json
+/data/vrdu/line/train_subsets.json
+/data/vrdu/line/test_subsets.json
+
+# Clef samples files from data/vrdu/line/<split>.json; regenerate with experiments/clef_samples.py
+/experiments/clef-samples/

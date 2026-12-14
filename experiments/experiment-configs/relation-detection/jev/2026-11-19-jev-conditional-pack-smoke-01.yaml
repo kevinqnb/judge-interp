@@ -1,0 +1,24 @@
+id: 2026-11-19-jev-conditional-pack-smoke-01
+project: judge-interp
+task: jev_relation_conditional
+description: >-
+  Smoke for packing (max_questions_per_record 2, values in the question, pair_id distinct) over the hand-built tests/fixtures/clef_samples_mini/conditional.json. Plumbing and bookkeeping only. Expected: n_items = 4, eff_n_requests = 3 (doc-a's c1 + c2, c3; doc-b's c4), eff_n_questions_total = 4, n_predictions = 4, n_valid = 2, known-answer check passes.
+seed: 0
+params:
+  data_root: tests/fixtures/relation_detection_mini
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  samples_path: tests/fixtures/clef_samples_mini/conditional.json
+  model_config: experiments/model-configs/jev.yaml
+  context_control: none
+  instruction_placement: state
+  values_in_question: true
+  max_questions_per_record: 2
+  pack_distinct_key: pair_id
+  pack_shuffle: false   # the samples file's order
+  determinism_check_n: 2
+  determinism_atol: 0.15
+  known_answer_check: true
+
+  # -- experiments/submit.sh --api resources (CPU job: the model runs remotely) --
+  omp: 1
+  walltime: "00:30:00"

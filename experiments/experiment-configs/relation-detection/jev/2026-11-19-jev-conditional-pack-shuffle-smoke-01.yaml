@@ -1,0 +1,24 @@
+id: 2026-11-19-jev-conditional-pack-shuffle-smoke-01
+project: judge-interp
+task: jev_relation_conditional
+description: >-
+  Smoke for the seeded shuffle before packing (pack_shuffle true, seed 0; K 2, pair_id distinct) over tests/fixtures/clef_samples_mini/conditional.json. Plumbing only. Expected: n_items = 4, n_predictions = 4 in the file's order, every record a valid grouping (no two samples of one pair id; here every sample has its own pair id).
+seed: 0
+params:
+  data_root: tests/fixtures/relation_detection_mini
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  samples_path: tests/fixtures/clef_samples_mini/conditional.json
+  model_config: experiments/model-configs/jev.yaml
+  context_control: none
+  instruction_placement: state
+  values_in_question: true
+  max_questions_per_record: 2
+  pack_distinct_key: pair_id
+  pack_shuffle: true
+  determinism_check_n: 2
+  determinism_atol: 0.15
+  known_answer_check: true
+
+  # -- experiments/submit.sh --api resources (CPU job: the model runs remotely) --
+  omp: 1
+  walltime: "00:30:00"

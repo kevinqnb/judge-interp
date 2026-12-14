@@ -1,0 +1,371 @@
+{
+ "generated_at": "2026-10-27T17:04:59.198340+00:00",
+ "python": "3.12.5",
+ "script": "data/vrdu/build_vrdu_line.py",
+ "config_id": "2026-10-27-vrdu-invalids-07",
+ "config_snapshot": {
+  "id": "2026-10-27-vrdu-invalids-07",
+  "project": "judge-interp",
+  "description": "Line only differs from -06 (main is unchanged; build it with -06). Line samples are now full length: each line item is shown with all its non-null fields (m = 2-5, the item's own count) in LINE_FIELDS order, as minimal pairs (an invalid sample + its clean twin) in (error type, k) cells, each item in at most one pair. Every subset of each sample (size subset_min_size to m) is written to its own line/<split>_subsets.json with a label recomputed by the label rule. Replaces the -06 line rows; -06 line numbers do not carry over.",
+  "seed": 0,
+  "params": {
+   "data_root": "data/vrdu",
+   "dates": {
+    "main_fields": [
+     "flight_from",
+     "flight_to"
+    ],
+    "line_fields": [
+     "program_start_date",
+     "program_end_date"
+    ],
+    "year_pivot": 50
+   },
+   "cross_type": {
+    "kinds": {
+     "name": [
+      "advertiser",
+      "agency",
+      "property",
+      "tv_address",
+      "product"
+     ],
+     "date": [
+      "flight_from",
+      "flight_to",
+      "program_start_date",
+      "program_end_date"
+     ],
+     "amount": [
+      "gross_amount",
+      "sub_amount"
+     ]
+    }
+   },
+   "main": {
+    "k_range": {
+     "inter_document": [
+      1,
+      9
+     ],
+     "cross_type": [
+      1,
+      8
+     ]
+    },
+    "pool_scope": "per_split",
+    "corrupt_from_null": true
+   },
+   "line": {
+    "m_range": [
+     2,
+     5
+    ],
+    "max_k": 3,
+    "n_per_cell": {
+     "train": 1250,
+     "test": 250
+    },
+    "subset_min_size": 2
+   }
+  }
+ },
+ "cells": [
+  "intra_document:k3",
+  "intra_document:k2",
+  "intra_document:k1",
+  "cross_item:k2"
+ ],
+ "splits": {
+  "train": {
+   "fragment_target_rate": 0.20333805230608748,
+   "cells": {
+    "intra_document:k3": {
+     "n_invalid": 1250,
+     "n_docs": 291,
+     "effective_docs": 281.4,
+     "eligible_items": 5101,
+     "eligible_docs": 291,
+     "m_counts": {
+      "3": 100,
+      "4": 347,
+      "5": 803
+     }
+    },
+    "intra_document:k2": {
+     "n_invalid": 1250,
+     "n_docs": 399,
+     "effective_docs": 383.9,
+     "eligible_items": 5478,
+     "eligible_docs": 399,
+     "m_counts": {
+      "2": 157,
+      "3": 116,
+      "4": 344,
+      "5": 633
+     }
+    },
+    "intra_document:k1": {
+     "n_invalid": 1250,
+     "n_docs": 381,
+     "effective_docs": 355.6,
+     "eligible_items": 4567,
+     "eligible_docs": 381,
+     "m_counts": {
+      "2": 186,
+      "3": 115,
+      "4": 341,
+      "5": 608
+     }
+    },
+    "cross_item:k2": {
+     "n_invalid": 1250,
+     "n_docs": 364,
+     "effective_docs": 330.9,
+     "eligible_items": 3832,
+     "eligible_docs": 364,
+     "m_counts": {
+      "2": 168,
+      "3": 94,
+      "4": 416,
+      "5": 572
+     }
+    }
+   },
+   "date_fragments": {
+    "cross_item:k2": {
+     "invalid_fragment": 238,
+     "non_date_positions": 839,
+     "positions": 1309,
+     "twin_fragment": 238
+    },
+    "intra_document:k1": {
+     "invalid_fragment": 425,
+     "positions": 2152,
+     "twin_fragment": 427
+    },
+    "intra_document:k2": {
+     "invalid_fragment": 420,
+     "positions": 2164,
+     "twin_fragment": 432
+    },
+    "intra_document:k3": {
+     "invalid_fragment": 610,
+     "positions": 2413,
+     "twin_fragment": 625
+    }
+   },
+   "cross_item": {
+    "cross_item:k2": {
+     "pairs": {
+      "channel~program_desc": 154,
+      "channel~program_end_date": 149,
+      "channel~program_start_date": 151,
+      "channel~sub_amount": 69,
+      "program_desc~program_end_date": 153,
+      "program_desc~program_start_date": 160,
+      "program_desc~sub_amount": 163,
+      "program_end_date~sub_amount": 85,
+      "program_start_date~program_end_date": 25,
+      "program_start_date~sub_amount": 141
+     },
+     "kind_mix": {
+      "cross_kind": 1225,
+      "same_kind": 25
+     }
+    }
+   },
+   "subsets": {
+    "n_parents": 10000,
+    "n_subsets": 172310,
+    "label_by_size_parent_corrupted_shown": {
+     "size2|parent_invalid|corrupted_shown_False": {
+      "valid": 9964
+     },
+     "size2|parent_invalid|corrupted_shown_True": {
+      "invalid": 16620,
+      "valid": 10050
+     },
+     "size2|parent_valid|corrupted_shown_False": {
+      "valid": 36634
+     },
+     "size3|parent_invalid|corrupted_shown_False": {
+      "valid": 3978
+     },
+     "size3|parent_invalid|corrupted_shown_True": {
+      "invalid": 23843,
+      "valid": 4556
+     },
+     "size3|parent_valid|corrupted_shown_False": {
+      "valid": 32377
+     },
+     "size4|parent_invalid|corrupted_shown_False": {
+      "valid": 608
+     },
+     "size4|parent_invalid|corrupted_shown_True": {
+      "invalid": 13193,
+      "valid": 727
+     },
+     "size4|parent_valid|corrupted_shown_False": {
+      "valid": 14528
+     },
+     "size5|parent_invalid|corrupted_shown_True": {
+      "invalid": 2616
+     },
+     "size5|parent_valid|corrupted_shown_False": {
+      "valid": 2616
+     }
+    }
+   }
+  },
+  "test": {
+   "fragment_target_rate": 0.21856406188020627,
+   "cells": {
+    "intra_document:k3": {
+     "n_invalid": 250,
+     "n_docs": 61,
+     "effective_docs": 58.3,
+     "eligible_items": 966,
+     "eligible_docs": 61,
+     "m_counts": {
+      "3": 30,
+      "4": 49,
+      "5": 171
+     }
+    },
+    "intra_document:k2": {
+     "n_invalid": 250,
+     "n_docs": 87,
+     "effective_docs": 84.9,
+     "eligible_items": 948,
+     "eligible_docs": 87,
+     "m_counts": {
+      "2": 34,
+      "3": 23,
+      "4": 63,
+      "5": 130
+     }
+    },
+    "intra_document:k1": {
+     "n_invalid": 250,
+     "n_docs": 76,
+     "effective_docs": 66.5,
+     "eligible_items": 755,
+     "eligible_docs": 76,
+     "m_counts": {
+      "2": 45,
+      "3": 16,
+      "4": 51,
+      "5": 138
+     }
+    },
+    "cross_item:k2": {
+     "n_invalid": 250,
+     "n_docs": 77,
+     "effective_docs": 60.6,
+     "eligible_items": 636,
+     "eligible_docs": 77,
+     "m_counts": {
+      "2": 36,
+      "3": 12,
+      "4": 81,
+      "5": 121
+     }
+    }
+   },
+   "date_fragments": {
+    "cross_item:k2": {
+     "invalid_fragment": 41,
+     "non_date_positions": 174,
+     "positions": 264,
+     "twin_fragment": 41
+    },
+    "intra_document:k1": {
+     "invalid_fragment": 78,
+     "positions": 434,
+     "twin_fragment": 76
+    },
+    "intra_document:k2": {
+     "invalid_fragment": 65,
+     "positions": 436,
+     "twin_fragment": 70
+    },
+    "intra_document:k3": {
+     "invalid_fragment": 92,
+     "positions": 476,
+     "twin_fragment": 102
+    }
+   },
+   "cross_item": {
+    "cross_item:k2": {
+     "pairs": {
+      "channel~program_desc": 29,
+      "channel~program_end_date": 35,
+      "channel~program_start_date": 33,
+      "channel~sub_amount": 15,
+      "program_desc~program_end_date": 21,
+      "program_desc~program_start_date": 32,
+      "program_desc~sub_amount": 29,
+      "program_end_date~sub_amount": 20,
+      "program_start_date~program_end_date": 3,
+      "program_start_date~sub_amount": 33
+     },
+     "kind_mix": {
+      "cross_kind": 247,
+      "same_kind": 3
+     }
+    }
+   },
+   "subsets": {
+    "n_parents": 2000,
+    "n_subsets": 35366,
+    "label_by_size_parent_corrupted_shown": {
+     "size2|parent_invalid|corrupted_shown_False": {
+      "valid": 2065
+     },
+     "size2|parent_invalid|corrupted_shown_True": {
+      "invalid": 3359,
+      "valid": 1998
+     },
+     "size2|parent_valid|corrupted_shown_False": {
+      "valid": 7422
+     },
+     "size3|parent_invalid|corrupted_shown_False": {
+      "valid": 854
+     },
+     "size3|parent_invalid|corrupted_shown_True": {
+      "invalid": 4886,
+      "valid": 917
+     },
+     "size3|parent_valid|corrupted_shown_False": {
+      "valid": 6657
+     },
+     "size4|parent_invalid|corrupted_shown_False": {
+      "valid": 138
+     },
+     "size4|parent_invalid|corrupted_shown_True": {
+      "invalid": 2766,
+      "valid": 140
+     },
+     "size4|parent_valid|corrupted_shown_False": {
+      "valid": 3044
+     },
+     "size5|parent_invalid|corrupted_shown_True": {
+      "invalid": 560
+     },
+     "size5|parent_valid|corrupted_shown_False": {
+      "valid": 560
+     }
+    }
+   }
+  }
+ },
+ "sha256": {
+  "line/train.json": "21540c4309376e15d3d4adcf9b783f06b47e4529f54c19516594ba5e33f09b01",
+  "line/train_subsets.json": "98e8f1b004f73346b61302702da682fe9f9e1c8c9f28fa0afe231854f7cba0c4",
+  "line/test.json": "529a45fda486b1f6416cbef3420c876109674e174c7c97d7b284811735617342",
+  "line/test_subsets.json": "f086d7d72e5e73945af1a302090f3e70bc18a313aaceb9faf6eceaa0bf0d40db"
+ },
+ "git_sha": "42858d83cee25b17aca44a26eeb9a0ba303c7bcb",
+ "git_dirty": true
+}

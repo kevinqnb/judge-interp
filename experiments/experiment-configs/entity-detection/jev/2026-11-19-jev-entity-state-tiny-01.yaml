@@ -1,0 +1,31 @@
+id: 2026-11-19-jev-entity-state-tiny-01
+project: judge-interp
+task: jev_entity_row
+description: >-
+  INSTRUCTIONS IN THE STATE (step 1 of the token-efficiency work): identical rows, params and resources as 2026-11-05-jev-entity-main-test-01; only params.instruction_placement differs (state: the task's instructions are stated once in the state, each question is one short sentence pointing at them; the record / entity values stay in the state). Compare with 2026-11-05-jev-entity-main-test-01.
+  Jev (jev-1.14.0, TypeSafe API) entity detection, main eval dataset (one row per document x error type x k, plus the clean row, plus one PATCHED row per non-null-fill corrupted span of a k >= 2 row: that row with only the span restored; data/vrdu/main/{split}_eval.json), test split: one request per row (OCR text + row), one noul question per non-null field, P(true) stored per question; 4 rows per stratum (12 rows), the tiny gate, the same rows as 2026-10-25-clef-entity-main-test-01. Each row is scored once.
+  No length pre-filter (no local tokenizer): Clef excluded 18 rows (up to 21.4k tokens) that Jev scores, so n_predictions exceeds Clef's 18439, and a request over the API's context limit (64k per request, 32k per question) would raise and fail the run. Efficiency per request: wall time and API-reported input / output tokens (artifacts/efficiency_records.npz).
+  The known-answer record is scored first and the first 5 rows are rescored; P(true) must move by at most determinism_atol = 0.15 (the API is nondeterministic for an identical request, see 2026-10-27-jev-conditional-line-tiny-01).
+  Tiny gate: n_items = n_units = eff_n_requests = 12, n_predictions = one per non-null field of those rows, mean_p_true_valid above mean_p_true_invalid, determinism and known-answer checks pass.
+seed: 0
+params:
+  data_root: data
+  dataset_config: experiments/dataset-configs/vrdu_main.py
+  model_config: experiments/model-configs/jev.yaml
+  context_control: none
+  instruction_placement: state   # the instructions are stated once in the state; each question is one short sentence
+  determinism_check_n: 5
+  determinism_atol: 0.15
+  known_answer_check: true
+  split: test
+  read_fields: all   # patched rows: probes read only the target span, Clef / Jev ask every question
+  error_types: [inter_document, cross_type]
+  rows_per_stratum:
+    valid: 4
+    inter_document: 4
+    cross_type: 4
+
+  # -- experiments/submit.sh --api resources (CPU job: the model runs remotely) --
+  # 10290 requests of up to ~10 questions each; ~0.1-0.2 s/request in the smoke -> ~30 min; walltime ~4x.
+  omp: 4
+  walltime: "00:30:00"

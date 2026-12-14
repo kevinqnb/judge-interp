@@ -1,0 +1,37 @@
+id: 2026-12-10-gemma12b-relassign-line-tiny-01
+project: judge-interp
+task: relation_detection
+description: >-
+  TINY end-to-end of the numbered entity-assignment row prompt (relassign; one_entity_per_prompt and group_entities_by_field off) on google/gemma-4-12B-it, on exactly the rows of 2026-12-08-llama8b-relassign-line-tiny-01 and 2026-12-08-qwen7b-relassign-line-tiny-01 (test split, 4 cells x 1 pair x 2 twins). Read at the newline token (Gemma-4 splits ' "\n'; see row_detection.RowDetectionLM.resolve_read_token); 16 layers (matched local/global pairs + 0 + last).
+  Efficiency is measured on every run (artifacts/efficiency.json, efficiency_*.npz, flat eff_* keys in metrics.json).
+  Predicted BEFORE the run: n_prompts = 8, n_spans = 40, one read token id (107); the row/span columns of span_representations.npz (document_id, field, labels, row order) equal the Llama and Qwen tiny runs' exactly (only token_index / prompt_n_tokens differ); eff_prefix_cache_n_checked = 4, eff_prefix_cache_max_rel_diff <= 0.1 (smoke: 0.035 on 12B, 0.031 on 31B); eff_n_shards_resumed = 0; peak GPU alloc within 5% of the smoke's (26.5 GB on 12B, 68.5 GB on 31B); layer 0 identical across all 40 spans (embedding null control, same read token).
+seed: 0
+params:
+  data_root: data
+  model: google/gemma-4-12B-it
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  split: test
+  # 48 blocks: 0 = token embedding (null control), 48 = post-final-norm ("last"). Sliding-window (window 1024) except layers 6, 12, ..., 48 (full attention: block index 5 mod 6).
+  layers: [0, 5, 6, 11, 12, 17, 18, 23, 24, 29, 30, 35, 36, 41, 42, "last"]
+  dtype: bfloat16
+  device: cuda
+  context_token_limit: 28000
+  verify_read_point: true
+  prefix_cache: true
+  prefix_cache_check_n: 4
+  prefix_cache_rtol: 0.1
+  error_types: [intra_document, cross_item]
+  # Every row: null = all rows of the stratum ("valid" + error types, or the 4 cells of the -07 paired dataset).
+  rows_per_stratum:
+    intra_document:k3: 1
+    intra_document:k2: 1
+    intra_document:k1: 1
+    cross_item:k2: 1
+
+  # -- experiments/submit.sh resources --
+  # H200 requested at 80G (user's instruction); walltime is a smoke placeholder (model load dominates), sized from this run for the full ones.
+  gpu_type: H200
+  gpu_memory: 80G
+  gpu_c: 9.0
+  omp: 8
+  walltime: "00:30:00"

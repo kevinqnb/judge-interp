@@ -1,0 +1,37 @@
+id: 2026-12-10-gemma12b-relassign-line-train-01
+project: judge-interp
+task: relation_detection
+description: >-
+  FULL TRAIN run of the numbered entity-assignment row prompt (relassign; one_entity_per_prompt and group_entities_by_field off) on google/gemma-4-12B-it: the rows, seed and prompt of 2026-12-08-llama8b-relassign-line-train-01 and 2026-12-08-qwen7b-relassign-line-train-01, only the model, read point and layers differ. Gemma-4 splits ' "\n', so each entity is read at the newline token (row_detection.RowDetectionLM.resolve_read_token); the Llama / Qwen reads are unchanged. Layers are matched local (sliding-window 1024) / global (full-attention) pairs: global = layers 6, 12, ..., 42, local = one below, plus 0 (embedding null control) and "last" = 48 (post-final-norm). Gates passed before this run: smoke 2026-12-10-gemma12b-relassign-line-smoke-01, tiny 2026-12-10-gemma12b-relassign-line-tiny-01 / -02 (bitwise-identical twins, row columns equal to the Llama / Qwen tiny runs).
+  Efficiency is measured on every run (artifacts/efficiency.json, efficiency_*.npz, flat eff_* keys in metrics.json).
+  Expected: n_prompts = 10000, n_spans = 42338 (the Llama / Qwen relassign train runs'); one read token id (107); eff_prefix_cache_max_rel_diff <= prefix_cache_rtol (tiny: 0.029); eff_n_shards_resumed = 0; row columns equal to the Llama run's.
+seed: 0
+params:
+  data_root: data
+  model: google/gemma-4-12B-it
+  dataset_config: experiments/dataset-configs/vrdu_line.py
+  split: train
+  # 48 blocks: 0 = token embedding (null control), 48 = post-final-norm ("last"). Sliding-window (window 1024) except layers 6, 12, ..., 48 (full attention: block index 5 mod 6).
+  layers: [0, 5, 6, 11, 12, 17, 18, 23, 24, 29, 30, 35, 36, 41, 42, "last"]
+  dtype: bfloat16
+  device: cuda
+  context_token_limit: 28000
+  verify_read_point: true
+  prefix_cache: true
+  prefix_cache_check_n: 4
+  prefix_cache_rtol: 0.1
+  error_types: [intra_document, cross_item]
+  # Every row: null = all rows of the stratum ("valid" + error types, or the 4 cells of the -07 paired dataset).
+  rows_per_stratum:
+    intra_document:k3: null
+    intra_document:k2: null
+    intra_document:k1: null
+    cross_item:k2: null
+
+  # -- experiments/submit.sh resources --
+  # H200 at 80G (user's instruction). Walltime ~2x the estimate from the tiny runs (trace mean 1.2x Llama's, 16 layers vs 6; Llama train took 51 min on an L40S); shards resume if a job is killed.
+  gpu_type: H200
+  gpu_memory: 80G
+  gpu_c: 9.0
+  omp: 8
+  walltime: "04:00:00"

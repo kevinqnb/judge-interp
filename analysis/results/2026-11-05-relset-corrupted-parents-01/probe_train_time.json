@@ -1,0 +1,14 @@
+{
+  "qwen7b_l24": {
+    "feature_seconds": 1.6316121379786637,
+    "fit_seconds": 53.039277515985304,
+    "n_train": 86155,
+    "n_features": 3584
+  },
+  "llama8b_l28": {
+    "feature_seconds": 1.9292002379952464,
+    "fit_seconds": 11.717158604995348,
+    "n_train": 86155,
+    "n_features": 4096
+  }
+}

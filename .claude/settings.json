@@ -1,9 +1,22 @@
 {
   "permissions": {
     "ask": [
-      "Edit(src/judge_interp/instruction_prompts.py)",
       "Edit(src/judge_interp/representationlm.py)",
-      "Edit(scripts/run_experiment.py)"
+      "Edit(src/judge_interp/row_detection.py)",
+      "Edit(src/judge_interp/relation_pair_detection.py)",
+      "Edit(src/judge_interp/relation_pair_answer.py)",
+      "Edit(analysis/relation_pair_detection.py)",
+      "Edit(src/judge_interp/clef.py)",
+      "Edit(experiments/run_experiment.py)",
+      "Edit(experiments/clef_samples.py)",
+      "Edit(analysis/entity_detection.py)",
+      "Edit(analysis/relation_detection.py)",
+      "Edit(analysis/clef.py)",
+      "Edit(analysis/efficiency.py)",
+      "Edit(data/vrdu/build_vrdu_line.py)",
+      "Edit(data/vrdu/build_vrdu_main.py)",
+      "Edit(data/vrdu/main_samples.py)",
+      "Edit(data/vrdu/vrdu_common.py)"
     ]
   }
 }

@@ -1,0 +1,26 @@
+{
+  "qwen_full": {
+    "feature_seconds": 0.0,
+    "fit_seconds": 3.3341225830372423,
+    "n_train": 16170,
+    "n_features": 3584
+  },
+  "qwen_values": {
+    "feature_seconds": 0.0,
+    "fit_seconds": 3.375296020996757,
+    "n_train": 16170,
+    "n_features": 3584
+  },
+  "llama_full": {
+    "feature_seconds": 0.0,
+    "fit_seconds": 0.6443778729299083,
+    "n_train": 16170,
+    "n_features": 4096
+  },
+  "llama_values": {
+    "feature_seconds": 0.0,
+    "fit_seconds": 0.7807194149354473,
+    "n_train": 16170,
+    "n_features": 4096
+  }
+}
