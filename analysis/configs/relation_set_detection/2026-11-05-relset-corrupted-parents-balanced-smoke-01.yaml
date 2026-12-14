@@ -11,7 +11,7 @@ params:
   test_subsets: data/vrdu/line/test_subsets.json
   train_parents: data/vrdu/line/train.json
   test_parents: data/vrdu/line/test.json
-  # corrupted_parents = every row of a corrupted parent, none of a clean parent, randomly balanced valid / invalid per (error type, field set) (seeded by `seed`), for the train and the test subsets; see analysis/relation_set_detection.py, params.selection
+  # corrupted_parents = every row of a corrupted parent, none of a clean parent, randomly balanced valid / invalid per (error type, field set) (seeded by `seed`), for the train and the test subsets; see analysis/relation_detection.py, params.selection
   selection: corrupted_parents
   models:
     - {label: qwen7b_l24, train_run_id: 2026-10-27-qwen7b-relation-line-train-01, test_run_id: 2026-10-27-qwen7b-relation-line-test-01, layer: 24}

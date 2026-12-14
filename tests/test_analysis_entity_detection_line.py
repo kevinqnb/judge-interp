@@ -1,5 +1,5 @@
 """Unit tests for the line-dataset path of analysis/entity_detection.py (``line_span_pairs``), on the
-hand-built relation_detection_mini line fixture (see tests/test_analysis_relation_detection.py for its items).
+hand-built relation_detection_mini line fixture (see tests/fixtures/make_line_fixtures.py for its items).
 
 Samples (an invalid sample and its twin each; one span per shown field; full-length -07 pairs):
     intra_document:k2  doc-a  5 fields shown; end date and sub_amount corrupted; channel, desc, start date kept

@@ -1,4 +1,4 @@
-"""Calibration report shared by ``entity_detection.py`` and ``relation_set_detection.py``: per error type, a
+"""Calibration report shared by ``entity_detection.py`` and ``relation_detection.py``: per error type, a
 calibration diagram and a table of smECE / Brier skill (BSS) / AUROC, every interval a percentile interval over
 ``report.n_boot`` resamples of DOCUMENTS (a resample keeps every row of each drawn document).
 

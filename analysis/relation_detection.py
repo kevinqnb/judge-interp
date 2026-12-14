@@ -1,7 +1,7 @@
 """Relation detection on the line subsets: per-model probes and the direct judges (Clef, Jev), scored on the same
 rows of ``params.test_subsets`` (``data/vrdu/line/test_subsets.json``).
 
-Usage: ``uv run --python 3.12 --extra analysis python analysis/relation_set_detection.py analysis/configs/<type>/<id>.yaml``
+Usage: ``uv run --python 3.12 --extra analysis python analysis/relation_detection.py analysis/configs/<type>/<id>.yaml``
 
 Data. The unit is a subset row: 2 to m of a full-length sample's fields, labelled by its own ``valid`` (the label rule
 against the document's line items). Rows are not balanced and not minimal pairs: a clean parent and its corrupted

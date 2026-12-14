@@ -1,4 +1,4 @@
-"""Unit tests for analysis/relation_set_detection.py on a hand-built line fixture (no model, no run on disk
+"""Unit tests for analysis/relation_detection.py on a hand-built line fixture (no model, no run on disk
 except the synthetic ones the tests write).
 
 Doc ``d`` (fields shown: CH, DESC, ED; the two other line fields are never shown) has three items:
@@ -31,7 +31,7 @@ import yaml
 import test_analysis_clef as tac
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("analysis_relation_set_detection", ROOT / "analysis" / "relation_set_detection.py")
+spec = importlib.util.spec_from_file_location("analysis_relation_detection", ROOT / "analysis" / "relation_detection.py")
 rs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rs)
 from vrdu_common import field_kinds, item_keys, make_eq  # noqa: E402  (on the path once rs is loaded)
