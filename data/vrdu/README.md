@@ -13,13 +13,15 @@ The split is by document (513 train / 128 test, seed 0).
 
 | script | writes | config |
 |---|---|---|
-| `build_vrdu_dataset.py` | `{main,line}/*_base.json` (valid rows), `ocr/`, `directory.json` | CLI args (split ratio, seed 0) |
+| `build_vrdu_dataset.py` | `{main,line}/*_base.json` (valid rows), `ocr/`, `ocr_sha256.json`, `directory.json` | CLI args (split ratio, seed 0) |
 | `build_vrdu_main.py` | `main/{train,test}.json`, `main_build.json` | `build-configs/2026-10-24-vrdu-invalids-06.yaml` |
 | `build_vrdu_line.py` | `line/{train,test}.json`, `line/{train,test}_subsets.json`, `line_build.json` | `build-configs/2026-10-27-vrdu-invalids-07.yaml` |
 
 Run each script with `uv run --python 3.12 python data/vrdu/<script> --config <config>`. Output is
 deterministic for a fixed seed. The row files are **gitignored**. The committed `{main,line}_build.json`
 record each file's sha256, and readers refuse a stale file (`vrdu_common.check_build`). Numbers
+The committed `ocr_sha256.json` does the same for `ocr/`: readers
+refuse text that differs (`prompts.load_context`), and a rebuild that would change it fails. Numbers
 from invalids `-05` and earlier do not carry over to `-06`. The `-05` scripts (`build_vrdu_invalids.py`,
 `build_vrdu_manifest.py`, `build_vrdu_subsets.py`) and their outputs were removed after `-06`; see git history.
 

@@ -12,6 +12,7 @@ expected output can be checked by inspection:
   ccc  only `advertiser` and a single line item carrying only program_desc.
 """
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -126,19 +127,31 @@ def test_assign_splits_is_deterministic_and_a_partition():
 
 def test_end_to_end(tmp_path):
     out = tmp_path / "vrdu"
-    b.main(
-        [
-            "--dataset-jsonl", str(FIXTURE / "dataset.jsonl"),
-            "--pdf-dir", str(FIXTURE / "pdfs"),
-            "--out-dir", str(out),
-            "--test-frac", "0.34",
-            "--seed", "0",
-            "--skip-known-answer-checks",
-        ]
-    )
+    argv = [
+        "--dataset-jsonl", str(FIXTURE / "dataset.jsonl"),
+        "--pdf-dir", str(FIXTURE / "pdfs"),
+        "--out-dir", str(out),
+        "--test-frac", "0.34",
+        "--seed", "0",
+        "--skip-known-answer-checks",
+    ]
+    b.main(argv)
 
     assert sorted(p.name for p in (out / "ocr").glob("*.txt")) == ["aaa.txt", "bbb.txt", "ccc.txt"]
     assert (out / "ocr" / "aaa.txt").read_text(encoding="utf-8") == "DOC AAA OCR TEXT\n"
+    sha = json.loads((out / "ocr_sha256.json").read_text(encoding="utf-8"))
+    assert sha == {d: hashlib.sha256((out / "ocr" / f"{d}.txt").read_bytes()).hexdigest() for d in ("aaa", "bbb", "ccc")}
+
+    b.main(argv)   # same text: the record allows it
+    changed = {**sha, "aaa": "0" * 64}
+    (out / "ocr_sha256.json").write_text(json.dumps(changed), encoding="utf-8")
+    (out / "ocr" / "aaa.txt").write_text("OLD TEXT\n", encoding="utf-8")
+    with pytest.raises(AssertionError, match="OCR text differs"):
+        b.main(argv)
+    assert (out / "ocr" / "aaa.txt").read_text(encoding="utf-8") == "OLD TEXT\n"   # refused before writing
+    assert json.loads((out / "ocr_sha256.json").read_text(encoding="utf-8")) == changed
+    (out / "ocr_sha256.json").unlink()
+    b.main(argv)
 
     directory = json.loads((out / "directory.json").read_text(encoding="utf-8"))
     assert directory["build"]["n_docs"] == 3

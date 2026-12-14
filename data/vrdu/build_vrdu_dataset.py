@@ -12,6 +12,7 @@ Local data preparation (no cluster job); the command is in ``README.md``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import subprocess
@@ -354,11 +355,23 @@ def main(argv=None):
     (out_dir / "main").mkdir(parents=True, exist_ok=True)
     (out_dir / "line").mkdir(parents=True, exist_ok=True)
 
-    # OCR text, one file per document.
+    # OCR text, one file per document. Its sha256 record is committed and checked by every reader
+    # (judge_interp.prompts.load_context), so a rebuild may not silently replace the text.
+    ocr_sha256 = {doc["document_id"]: hashlib.sha256(doc["ocr_text"].encode("utf-8")).hexdigest() for doc in documents}
+    sha_path = out_dir / "ocr_sha256.json"
+    if sha_path.is_file():
+        recorded = json.loads(sha_path.read_text(encoding="utf-8"))
+        changed = sorted(d for d in recorded.keys() | ocr_sha256.keys() if recorded.get(d) != ocr_sha256.get(d))
+        assert not changed, (
+            f"OCR text differs from {sha_path} for {len(changed)} document(s), e.g. {changed[:3]}; "
+            "delete that file only if the change is intended (runs on the old text are then not comparable)"
+        )
+
     for doc in documents:
         (ocr_dir / f"{doc['document_id']}.txt").write_text(doc["ocr_text"], encoding="utf-8")
     written = {p.stem for p in ocr_dir.glob("*.txt")}
     assert written == set(doc_ids), "ocr/ directory does not match the document set"
+    sha_path.write_text(json.dumps(ocr_sha256, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     # Datapoints.
     main_rows = {"train": [], "test": []}

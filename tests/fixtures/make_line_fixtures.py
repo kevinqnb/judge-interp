@@ -26,6 +26,7 @@ relation_pair_detection_mini (doc-a's items as above; also writes train_subsets.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -91,6 +92,14 @@ def ocr_text(items):
     return {d: "\n".join(lines) + "\n" for d, lines in docs.items()}
 
 
+def write_ocr_sha256(name):
+    """Record the sha256 of every OCR file of a fixture (checked by ``prompts.load_context``)."""
+    vrdu = FIXTURES / name / "vrdu"
+    sha = {p.stem: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((vrdu / "ocr").glob("*.txt"))}
+    assert sha, f"no OCR text under {vrdu}"
+    (vrdu / "ocr_sha256.json").write_text(json.dumps(sha, indent=2) + "\n", encoding="utf-8")
+
+
 def main():
     items = [item("doc-a", 0, "7", "Movie", "01/05/20", "01/10/20", "$100.00"),
              item("doc-a", 1, "8", None, "01/11/20", "01/20/20", "$250.00"),
@@ -117,6 +126,9 @@ def main():
 
     beta = item("doc-beta", 0, "7", "Evening News", "02/10/20", "02/17/20", None)
     write("judge_interp_mini", [beta], [swap(beta, [f for f in b.LINE_FIELDS if beta[f] is not None], "channel", "program_desc")])
+
+    for name in ("relation_detection_mini", "entity_detection_mini", "relation_pair_detection_mini", "judge_interp_mini"):
+        write_ocr_sha256(name)
 
 
 if __name__ == "__main__":

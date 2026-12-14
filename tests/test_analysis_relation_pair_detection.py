@@ -30,6 +30,12 @@ HIDDEN = 8
 P = dict(lr_C=1.0, lr_max_iter=2000, lr_tol=1e-6, decision_threshold=0.5)
 
 
+def write_ocr_sha256(vrdu):
+    """Record the sha256 of every OCR file under ``vrdu`` (checked by ``prompts.load_context``)."""
+    sha = {p.stem: hashlib.sha256(p.read_bytes()).hexdigest() for p in (vrdu / "ocr").glob("*.txt")}
+    (vrdu / "ocr_sha256.json").write_text(json.dumps(sha))
+
+
 def _frame():
     return ap.pair_frame(json.loads((LINE_DIR / "train_subsets.json").read_text()), json.loads((LINE_DIR / "train.json").read_text()))
 
@@ -202,6 +208,7 @@ def test_run_end_to_end_on_synthetic_runs(tmp_path, monkeypatch):
     for s in parents.values():
         for r in s:
             (vrdu / "ocr" / f"{r['document_id']}.txt").write_text("CONTRACT\n")
+    write_ocr_sha256(vrdu)
     for split in ("train", "test"):
         p = dict(data_root="data", split=split, error_types=list(LINE.error_types), context_token_limit=None,
                  subsets_path="vrdu/line/{split}_subsets.json", rows_per_stratum=dict.fromkeys({r["cell"] for r in parents[split]}))
@@ -261,6 +268,7 @@ def _overlap_repo(tmp_path, monkeypatch):
     for split in ("train", "test"):
         for r in json.loads((vrdu / "line" / f"{split}.json").read_text()):
             (vrdu / "ocr" / f"{r['document_id']}.txt").write_text("CONTRACT\n")
+    write_ocr_sha256(vrdu)
     return repo
 
 

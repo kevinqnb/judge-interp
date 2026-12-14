@@ -122,7 +122,7 @@ def shown_fields(row: dict, spec: DatasetSpec) -> list[str]:
 
 
 def load_context(data_root: str | Path, spec: DatasetSpec, document_id: str) -> str:
-    """Read the full context text of one document.
+    """Read the full context text of one document, checked against its recorded sha256.
 
     Args:
         data_root: directory the spec's ``context_path`` is relative to.
@@ -134,12 +134,20 @@ def load_context(data_root: str | Path, spec: DatasetSpec, document_id: str) -> 
 
     Raises:
         FileNotFoundError: no context file for the document.
-        AssertionError: the text is empty.
+        AssertionError: the text is empty, no sha256 manifest, the document is not in it,
+            or the file's sha256 differs from the recorded one.
     """
     path = Path(data_root) / spec.context_path.format(document_id=document_id)
     if not path.is_file():
         raise FileNotFoundError(f"no context text for document {document_id!r}: {path}")
-    text = path.read_text()
+    manifest = Path(data_root) / spec.context_sha256_path
+    assert manifest.is_file(), f"no context sha256 manifest: {manifest}"
+    recorded = json.loads(manifest.read_text(encoding="utf-8"))
+    assert document_id in recorded, f"document {document_id!r} is not recorded in {manifest}"
+    raw = path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    assert sha == recorded[document_id], f"context text for document {document_id!r} differs from {manifest}: {path}"
+    text = raw.decode("utf-8")
     assert text.strip(), f"context text for document {document_id!r} is empty: {path}"
     return text
 

@@ -229,7 +229,7 @@ __marimo__/
 notes
 CLAUDE.local.md
 
-# VRDU dataset: the base files, directory.json and {main,line}_build.json are committed; the
+# VRDU dataset: the base files, directory.json, ocr_sha256.json and {main,line}_build.json are committed; the
 # regenerable OCR text and the large row files are not. Rebuild with data/vrdu/build_vrdu_dataset.py
 # (ocr/), build_vrdu_main.py and build_vrdu_line.py; the committed *_build.json hold their sha256.
 /data/vrdu/ocr/

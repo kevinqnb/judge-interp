@@ -38,6 +38,7 @@ DATASET = DatasetSpec(
     row_index_key="line_index",
     split_path="vrdu/line/{split}.json",
     context_path="vrdu/ocr/{document_id}.txt",
+    context_sha256_path="vrdu/ocr_sha256.json",
     supports_relation=True,
     ordered_fields=True,
     pair_key="pair_id",

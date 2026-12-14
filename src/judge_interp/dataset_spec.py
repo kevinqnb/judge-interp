@@ -68,6 +68,7 @@ class DatasetSpec:
     row_index_key: str | None
     split_path: str
     context_path: str
+    context_sha256_path: str
     supports_relation: bool
     ordered_fields: bool
     pair_key: str | None
@@ -95,6 +96,7 @@ class DatasetSpec:
             raise ValueError(f"split_path must contain '{{split}}', got {self.split_path!r}")
         if "{document_id}" not in self.context_path:
             raise ValueError(f"context_path must contain '{{document_id}}', got {self.context_path!r}")
+        _require_text(self.context_sha256_path, "context_sha256_path")
         for name in ("supports_relation", "ordered_fields"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"{name} must be a bool, got {getattr(self, name)!r}")

@@ -30,6 +30,7 @@ def test_require_relation():
     {"field_descriptions": {"advertiser": "x"}},  # keys != fields
     {"split_path": "vrdu/main/train.json"},  # no {split}
     {"context_path": "vrdu/ocr/doc.txt"},  # no {document_id}
+    {"context_sha256_path": ""},
     {"type_confusion_hint": ""},
     {"supports_relation": 1},
     {"ordered_fields": None},

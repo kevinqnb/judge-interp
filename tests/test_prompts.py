@@ -74,6 +74,33 @@ def test_load_context_empty():
         prompts.load_context(FIXTURE, MAIN, "doc-empty")
 
 
+def _context_root(tmp_path, recorded: dict | None) -> Path:
+    """A data root holding one OCR file ``d.txt`` = "abc\n" and, unless ``recorded`` is None, a sha256 manifest."""
+    (tmp_path / "vrdu" / "ocr").mkdir(parents=True)
+    (tmp_path / "vrdu" / "ocr" / "d.txt").write_bytes(b"abc\n")
+    if recorded is not None:
+        (tmp_path / "vrdu" / "ocr_sha256.json").write_text(json.dumps(recorded))
+    return tmp_path
+
+
+# sha256 of b"abc\n"
+ABC_SHA = "edeaaff3f1774ad2888673770c6d64097e391bc362d7d6fb34982ddf0efd18cb"
+
+
+def test_load_context_accepts_the_recorded_text(tmp_path):
+    assert prompts.load_context(_context_root(tmp_path, {"d": ABC_SHA}), MAIN, "d") == "abc\n"
+
+
+@pytest.mark.parametrize("recorded, match", [
+    ({"d": "0" * 64}, "differs from"),
+    ({"other": ABC_SHA}, "is not recorded"),
+    (None, "no context sha256 manifest"),
+])
+def test_load_context_refuses_unverified_text(tmp_path, recorded, match):
+    with pytest.raises(AssertionError, match=match):
+        prompts.load_context(_context_root(tmp_path, recorded), MAIN, "d")
+
+
 # --- load_split --------------------------------------------------------
 
 
