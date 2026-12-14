@@ -7,7 +7,7 @@ in ``ROW_KINDS`` scores ``AUROC(kind rows (valid) vs all invalid rows)``, with a
 ``decision_threshold`` and a percentile interval over ``report.n_boot`` document resamples (``ci_level``).
 The overall AUROC and each kind's accuracy are recomputed and asserted equal to the run's ``metrics.json`` (where it has them).
 
-Usage: ``RUNS_ROOT=... python analysis/relation_set_kind_auroc.py analysis/configs/relation_set_detection/<id>.yaml``;
+Usage: ``RUNS_ROOT=... python analysis/relation_set_kind_auroc.py analysis/configs/relation_detection/<id>.yaml``;
 writes ``<RUNS_ROOT>/<id>/kind_auroc.json`` and prints a table.
 """
 from __future__ import annotations
