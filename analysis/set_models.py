@@ -1,4 +1,4 @@
-"""Neural set probes on variable-length sequences of member activations (used by ``relation_set_detection.py``).
+"""Neural set probes on variable-length sequences of member activations (used by ``relation_detection.py``).
 
 A subset of m members is the sequence of its members' activations (shown order), each projected to ``pca_dim`` by the
 top principal directions of the TRAIN member activations (``pca_basis``; unsupervised, labels never enter

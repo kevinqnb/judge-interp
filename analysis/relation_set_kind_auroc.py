@@ -1,13 +1,13 @@
-"""Per-row-kind AUROC of a finished ``relation_set_detection`` run: each valid kind against the invalid rows.
+"""Per-row-kind AUROC of a finished ``relation_detection`` run: each valid kind against the invalid rows.
 
-Read-only post-processing: it changes no metric of ``relation_set_detection.py``. It reads the run's saved test
+Read-only post-processing: it changes no metric of ``relation_detection.py``. It reads the run's saved test
 predictions (``<run>/artifacts/*predictions.npz``: ``subset_id``, ``label_valid``, ``prob_valid*``), takes each row's
-kind from the test subsets file (``relation_set_detection.load_subsets``), and for every method and every valid kind
+kind from the test subsets file (``relation_detection.load_subsets``), and for every method and every valid kind
 in ``ROW_KINDS`` scores ``AUROC(kind rows (valid) vs all invalid rows)``, with accuracy per kind at
 ``decision_threshold`` and a percentile interval over ``report.n_boot`` document resamples (``ci_level``).
 The overall AUROC and each kind's accuracy are recomputed and asserted equal to the run's ``metrics.json`` (where it has them).
 
-Usage: ``RUNS_ROOT=... python analysis/relation_set_kind_auroc.py analysis/configs/relation_set_detection/<id>.yaml``;
+Usage: ``RUNS_ROOT=... python analysis/relation_set_kind_auroc.py analysis/configs/relation_detection/<id>.yaml``;
 writes ``<RUNS_ROOT>/<id>/kind_auroc.json`` and prints a table.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ import yaml
 from sklearn.metrics import roc_auc_score
 
 _here = Path(__file__).parent
-_spec = importlib.util.spec_from_file_location("analysis_relation_set_detection", _here / "relation_set_detection.py")
+_spec = importlib.util.spec_from_file_location("analysis_relation_detection", _here / "relation_detection.py")
 rs = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rs)
 er = rs.er

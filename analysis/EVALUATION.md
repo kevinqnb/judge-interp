@@ -1,7 +1,7 @@
 # Evaluation
 
-How entity detection and relation detection are scored. Code: `entity_detection.py`, `relation_set_detection.py`
-(with `set_models.py` and `relation_set_kind_auroc.py`), `relation_pair_detection.py` (full details in their docstrings); datasets: `data/vrdu/README.md`.
+How entity detection and relation detection are scored. Code: `entity_detection.py`, `relation_detection.py`
+(with `set_models.py` and `relation_set_kind_auroc.py`; full details in their docstrings); datasets: `data/vrdu/README.md`.
 
 **Methods.** All are scored on the same test items, with the same code path.
 - *Probes* (per model): logistic regression on hidden-state activations, trained on train-run activations, scored on test.
@@ -84,39 +84,3 @@ clean parent.
 - Sum vs ablation: document-bootstrap AUROC difference.
 - With `selection: null`, a second control report drops the strict subsets of clean parents (all valid), so "clean
   parent" and "short" are not confounded with the label.
-
----
-
-## Relation pair detection (`line` pairs)
-
-**Item: an entity pair.** Two fields of a full-length sample (a size-2 row of `line/<split>_subsets.json`), labelled by
-its own `valid` (label rule). The LM prompt lists all C(m, 2) pairs of the row, one per line, in a seeded random order and
-orientation shared by the row and its clean twin, and reads each pair at its line's `' "\n'`. Judges (Clef, Jev
-`conditional`) see one pair per prompt, in the LM's orientation (asserted).
-
-**Prompt variants** (per model spec, `task`). `relation_pair_detection`: `field: "value"` pairs, presence + type +
-relation criteria. `relation_pair_values`: `("value", "value ")` pairs, relatedness only; same rows, pair order and
-orientation. Variants of one model are separate methods on the same pairs; `comparisons` adds a document-bootstrap
-interval of their AUROC difference.
-
-**Behavioural answers** (`answers`). Existing `relation_pair_answer` runs only (the task that produced them is removed;
-tag `pre-relation-cleanup`): the model's own constrained `true` / `false` answer
-per pair in one of the two prompts (its earlier answers fed back, never the labels); P(true) from the answer logits.
-Scored like a judge on the same pairs; the pair layout must equal the probes'.
-
-**Selection (train and test).** Pairs of corrupted parents of `error_types` only. With `drop_field_free_mismatch`, the
-pairs are dropped whose label would change if field assignment were ignored (the two values are one item's under
-other fields), so both variants share one label. Randomly balanced to 50/50 in every (error type, field pair) cell; the
-test draw is made from the common set.
-
-**Probe.** Logistic regression on the pair's activation at one layer (per-document mean-centred).
-
-**Strata.** Error type, cell, field pair, corrupted members (0/1/2), pair position, parent size, and whether a corrupted
-pair was shown earlier in the prompt.
-
-**Controls.**
-- Structure baseline: field-pair one-hot, AUROC exactly 0.5 (asserted).
-- Train-label shuffle: AUROC ~ 0.5 (asserted, probes only). Seed determinism (asserted, probes only).
-- Layer 0 constant over all pairs (asserted).
-- Prefix known answer: pairs shown before a corrupted prompt's first corrupted pair equal the clean twin's up to
-  `prefix_match_rtol` (asserted, probes only).

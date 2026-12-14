@@ -389,9 +389,9 @@ class RowDetectionLM(RepresentationLM):
     ``verify_seconds`` (the first trace, when ``verify_read_point`` is on) carries the load, and
     ``weights_bytes`` is read at the end of ``collect_rows``.
 
-    A task whose spans are not one entity each (``relation_pair_detection``) overrides
-    ``span_meta_keys``, ``check_invariants`` and ``compute_metrics``; one that renders its spans differently
-    (``relation_pair_values``) overrides ``read_token``, the token every span must resolve to.
+    A task whose spans are not one entity each overrides ``span_meta_keys``, ``check_invariants`` and
+    ``compute_metrics``; one that renders its spans differently overrides ``read_token``, the token every span
+    must resolve to.
     """
 
     span_meta_keys: tuple[str, ...] = SPAN_META_KEYS
