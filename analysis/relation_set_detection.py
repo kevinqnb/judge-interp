@@ -73,15 +73,21 @@ import numpy as np
 import yaml
 from sklearn.metrics import roc_auc_score
 
+from judge_interp.dataset_spec import load_dataset_spec
+
 _here = Path(__file__).parent
-_spec = importlib.util.spec_from_file_location("analysis_relation_detection", _here / "relation_detection.py")
-rr = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(rr)  # sample matching and label rule
-er = rr.er  # shared loader, metrics and plots
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "data" / "vrdu"))
+from vrdu_common import check_build, field_kinds, item_keys, make_eq, matches_keys, read_base  # noqa: E402
+
+LINE_FIELDS = list(load_dataset_spec(REPO_ROOT / "experiments" / "dataset-configs" / "vrdu_line.py").fields)
+
+_spec = importlib.util.spec_from_file_location("analysis_entity_detection", _here / "entity_detection.py")
+er = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(er)  # shared loader, metrics and plots
 _cr_spec = importlib.util.spec_from_file_location("analysis_calibration_report", _here / "calibration_report.py")
 cr = importlib.util.module_from_spec(_cr_spec)
 _cr_spec.loader.exec_module(cr)
-REPO_ROOT = rr.REPO_ROOT
 
 FIGURES_DIR = _here / "figures"
 FEATURES = ("sum", "last", "context")
@@ -111,6 +117,73 @@ def sibling(name: str):
     return er.load_sibling(name)
 
 
+# ------------------------------------------------------------------------ samples of the LM's runs
+def group_rows(split: dict) -> list[dict]:
+    """One entry per ``(doc_id, row_ordinal)`` prompt (a judged sample):
+    ``{doc, ordinal, rows (span indices in shown order), fields, pair_id, cell, valid}``."""
+    by_key: dict[tuple[str, int], list[int]] = defaultdict(list)
+    for i, (d, o) in enumerate(zip(split["doc_ids"].tolist(), split["row_ordinal"].tolist())):
+        by_key[(d, o)].append(i)
+    groups = []
+    for (d, o), rows in by_key.items():
+        rows = sorted(rows, key=lambda i: int(split["field_position"][i]))
+        fields = [str(split["field"][i]) for i in rows]
+        assert len(set(fields)) == len(fields) and set(fields) <= set(LINE_FIELDS), (d, o, fields)
+        const = {c: {str(split[c][i]) for i in rows} for c in ("row_error_type", "pair_id", "cell")}
+        assert all(len(v) == 1 for v in const.values()), f"{d}/{o}: {const} varies within a sample"
+        groups.append({"doc": d, "ordinal": o, "rows": rows, "fields": fields, "pair_id": const["pair_id"].pop(),
+                       "cell": const["cell"].pop(), "valid": const["row_error_type"].pop() == ""})
+    return groups
+
+
+def load_line_data(run_id: str, runs_root: Path, repo_root: Path) -> dict:
+    """The line file a run judged (via its ``config.snapshot.yaml``; refused if stale), its line items
+    and the label rule's equivalence: ``{rows: {(pair_id, valid): row}, item_keys: {doc: keys}, eq}``."""
+    params = yaml.safe_load((runs_root / run_id / "config.snapshot.yaml").read_text())["params"]
+    spec = load_dataset_spec(repo_root / params["dataset_config"])
+    assert spec.name == "line" and tuple(spec.fields) == tuple(LINE_FIELDS), (run_id, spec.name)
+    path = repo_root / params["data_root"] / spec.split_path.format(split=params["split"])
+    build = check_build(path.parent.parent, f"{path.parent.name}/{path.name}")
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    by_key = {(r["pair_id"], r["valid"]): r for r in rows}
+    assert len(by_key) == len(rows), f"{path}: (pair_id, valid) is not unique"
+    bp = build["config_snapshot"]["params"]
+    eq = make_eq(field_kinds(bp["cross_type"]["kinds"]), bp["dates"]["year_pivot"])
+    items: dict[str, list[dict]] = defaultdict(list)
+    for it in read_base(path.parent / f"{params['split']}_base.json", LINE_FIELDS, ["document_id", "line_index"]):
+        items[it["document_id"]].append(it)
+    return {"rows": by_key, "item_keys": {d: item_keys(its, LINE_FIELDS, eq) for d, its in items.items()}, "eq": eq}
+
+
+def is_item_pair(values: dict, keys: list[dict], eq) -> bool:
+    """The label rule on two shown values: are they one line item's?"""
+    return matches_keys({f: eq(f, v) for f, v in values.items()}, keys)
+
+
+def match_samples(split: dict, groups: list[dict], data: dict) -> dict[str, dict[bool, dict]]:
+    """Every judged minimal pair of samples, checked against the row file: ``{pair_id: {False: invalid
+    sample, True: its twin}}`` (entries of ``groups``).
+
+    Raises:
+        AssertionError: a sample not in the row file, a span that disagrees with it, or a pair not judged whole.
+    """
+    by_pair: dict[str, dict[bool, dict]] = defaultdict(dict)
+    for g in groups:
+        key = (g["pair_id"], g["valid"])
+        assert key in data["rows"], f"{g['doc']}/{g['ordinal']}: no row {key} in the row file (a run on other data?)"
+        row = data["rows"][key]
+        assert row["document_id"] == g["doc"] and row["cell"] == g["cell"], key
+        assert row["fields"] == g["fields"], f"{key}: span fields {g['fields']} != row fields {row['fields']}"
+        for i, f in zip(g["rows"], g["fields"]):
+            assert row[f] == str(split["value"][i]), f"span {i}: value {split['value'][i]!r} != row file's {row[f]!r} for {key}"
+            assert bool(split["label_valid"][i]) == (row["field_errors"][f] is None), (key, f, "span label")
+        assert g["valid"] not in by_pair[g["pair_id"]], f"{key} judged twice"
+        by_pair[g["pair_id"]][g["valid"]] = g
+    incomplete = [pid for pid, m in by_pair.items() if set(m) != {True, False}]
+    assert not incomplete, f"{len(incomplete)} pairs not judged whole, e.g. {incomplete[:2]}"
+    return by_pair
+
+
 # ------------------------------------------------------------------------ subsets frame
 def load_subsets(subsets_path: Path, parents_path: Path) -> dict:
     """The rows of a ``line/<split>_subsets.json`` as a frame, checked against the parent samples file.
@@ -131,7 +204,7 @@ def load_subsets(subsets_path: Path, parents_path: Path) -> dict:
             fields that are not the parent's shown ones, or an invalid row with no corrupted member.
     """
     for path in (subsets_path, parents_path):
-        rr.check_build(path.parent.parent, f"{path.parent.name}/{path.name}")
+        check_build(path.parent.parent, f"{path.parent.name}/{path.name}")
     rows = json.loads(subsets_path.read_text(encoding="utf-8"))
     parent_rows = json.loads(parents_path.read_text(encoding="utf-8"))
     parents = {r["sample_id"]: r for r in parent_rows}
@@ -291,7 +364,7 @@ def lm_member_spans(sub: dict, split: dict, data: dict, require_all: bool) -> tu
     Args:
         sub: a frame (``load_subsets`` or ``cut``).
         split: the model's loaded run (``entity_detection.load_split``), per-document centred.
-        data: the line data of the run (``relation_detection.load_line_data``).
+        data: the line data of the run (``load_line_data``).
         require_all: True if every row's parent must be in the run (a run restricted to some documents: False).
 
     Returns:
@@ -299,10 +372,10 @@ def lm_member_spans(sub: dict, split: dict, data: dict, require_all: bool) -> tu
         the array of its member spans' indices into ``split``, in shown order.
 
     Raises:
-        AssertionError: as ``relation_detection.match_samples`` (a span the row file disagrees with, a pair
+        AssertionError: as ``match_samples`` (a span the row file disagrees with, a pair
             not judged whole), a disagreement above, or (``require_all``) a row whose parent is not in the run.
     """
-    by_pair = rr.match_samples(split, rr.group_rows(split), data)
+    by_pair = match_samples(split, group_rows(split), data)
     idx, spans, missing = [], [], 0
     for i in range(len(sub["subset_id"])):
         g = by_pair.get(str(sub["pair_id"][i]), {}).get(bool(sub["parent_valid"][i]))
@@ -314,7 +387,7 @@ def lm_member_spans(sub: dict, split: dict, data: dict, require_all: bool) -> tu
         assert [str(split["value"][j]) for j in s] == [r[f] for f in sub["members"][i]], f"{r['subset_id']}: span values differ from the row"
         assert [not bool(split["label_valid"][j]) for j in s] == [f in r["invalid_fields"] for f in sub["members"][i]], (
             f"{r['subset_id']}: a span's corrupted flag differs from the row's")
-        assert rr.is_item_pair({f: r[f] for f in sub["members"][i]}, data["item_keys"][r["document_id"]], data["eq"]) == bool(r["valid"]), (
+        assert is_item_pair({f: r[f] for f in sub["members"][i]}, data["item_keys"][r["document_id"]], data["eq"]) == bool(r["valid"]), (
             f"{r['subset_id']}: the label rule disagrees with valid={r['valid']}")
         idx.append(i)
         spans.append(s)
@@ -851,13 +924,13 @@ def run(cfg: dict, runs_root: Path) -> dict:
         te = er.load_split(spec["test_run_id"], runs_root, layer, p["max_docs"], "relation_detection", extra)
         assert not (set(tr["doc_ids"].tolist()) & set(te["doc_ids"].tolist())), f"{spec['label']}: train/test documents overlap"
         for s in (tr, te):
-            assert set(np.unique(s["field"]).tolist()) <= set(rr.LINE_FIELDS), "non-line field in the relation run"
+            assert set(np.unique(s["field"]).tolist()) <= set(LINE_FIELDS), "non-line field in the relation run"
         for run_id, parents in ((spec["train_run_id"], paths["train_parents"]), (spec["test_run_id"], paths["test_parents"])):
-            assert er.run_rows_path(run_id, runs_root, rr.REPO_ROOT, "line") == parents, f"{run_id}: judged another file than {parents}"
+            assert er.run_rows_path(run_id, runs_root, REPO_ROOT, "line") == parents, f"{run_id}: judged another file than {parents}"
         er.center_per_document(tr["X"], tr["doc_ids"])
         er.center_per_document(te["X"], te["doc_ids"])
-        idx_tr, rows_tr = lm_member_spans(sub_tr, tr, rr.load_line_data(spec["train_run_id"], runs_root, rr.REPO_ROOT), require_all=p["max_docs"] is None)
-        idx_te, rows_te = lm_member_spans(sub_te, te, rr.load_line_data(spec["test_run_id"], runs_root, rr.REPO_ROOT), require_all=False)
+        idx_tr, rows_tr = lm_member_spans(sub_tr, tr, load_line_data(spec["train_run_id"], runs_root, REPO_ROOT), require_all=p["max_docs"] is None)
+        idx_te, rows_te = lm_member_spans(sub_te, te, load_line_data(spec["test_run_id"], runs_root, REPO_ROOT), require_all=False)
         # the prefix known answer on every test row the model scored, selected or not (it needs the clean twins)
         prefix = prefix_match_dev(subset_features(te["X"], rows_te, "sum"), cut(sub_te, idx_te))
         lms[spec["label"]] = {"tr": tr, "te": te, "idx_tr": idx_tr, "rows_tr": rows_tr, "idx_te": idx_te, "rows_te": dict(zip(idx_te.tolist(), rows_te)),

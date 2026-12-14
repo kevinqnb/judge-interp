@@ -20,6 +20,7 @@ from __future__ import annotations
 import importlib.util
 import itertools
 import json
+from collections import defaultdict
 import zlib
 from pathlib import Path
 
@@ -28,16 +29,19 @@ import pytest
 import yaml
 
 import test_analysis_clef as tac
-from test_analysis_relation_detection import EQ, KINDS, rr
-from vrdu_common import item_keys
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("analysis_relation_set_detection", ROOT / "analysis" / "relation_set_detection.py")
 rs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rs)
+from vrdu_common import field_kinds, item_keys, make_eq  # noqa: E402  (on the path once rs is loaded)
 
-CH, DESC, SD, ED, AMT = rr.LINE_FIELDS
-LF = rr.LINE_FIELDS
+CH, DESC, SD, ED, AMT = rs.LINE_FIELDS
+LF = rs.LINE_FIELDS
+KINDS = {"name": ["advertiser", "agency", "property", "tv_address", "product"],
+         "date": ["flight_from", "flight_to", "program_start_date", "program_end_date"],
+         "amount": ["gross_amount", "sub_amount"]}
+EQ = make_eq(field_kinds(KINDS), 50)
 SHOWN = [CH, DESC, ED]
 _ITEMS = [{CH: "7", DESC: "Movie", SD: None, ED: "01/10/20", AMT: None},
           {CH: "8", DESC: "News", SD: None, ED: "01/31/20", AMT: None},
@@ -67,7 +71,7 @@ def subsets_of(parents, items=ITEMS):
                 inv = [f for f in members if f in par["invalid_fields"]]
                 rows.append({"subset_id": f"{par['sample_id']}|{'+'.join(members)}", "parent_id": par["sample_id"], "pair_id": par["pair_id"],
                              "document_id": par["document_id"], "cell": par["cell"], "parent_valid": par["valid"], "fields": list(members),
-                             "size": k, "valid": rr.is_item_pair({f: par[f] for f in members}, keys[par["document_id"]], EQ),
+                             "size": k, "valid": rs.is_item_pair({f: par[f] for f in members}, keys[par["document_id"]], EQ),
                              "error_type": "intra_document" if inv else "", "invalid_fields": inv, "num_invalid_fields": len(inv),
                              **{f: par[f] if f in members else None for f in LF}})
     return rows
@@ -83,7 +87,7 @@ def write_files(root: Path, split: str, doc: str) -> tuple[Path, Path]:
 
 @pytest.fixture(autouse=True)
 def no_build_check(monkeypatch):
-    monkeypatch.setattr(rs.rr, "check_build", lambda *a, **k: None)
+    monkeypatch.setattr(rs, "check_build", lambda *a, **k: None)
 
 
 def frame(tmp_path, split="test", doc="d"):
@@ -358,7 +362,7 @@ def test_run_end_to_end_on_synthetic_runs(tmp_path, monkeypatch):
     write_judge(runs, "jev-run", "jev", ids, np.where(f_te["y"], 0.7, 0.2), f_te["y"], "jev_relation_conditional", cell=c["cell"], size=c["size"],
                 over={"n_excluded_overlong": 0})
     monkeypatch.setattr(rs, "REPO_ROOT", repo)
-    monkeypatch.setattr(rs.rr, "load_line_data", lambda run_id, runs_root, repo_root: make_data(ptr if "train" in run_id else pte))
+    monkeypatch.setattr(rs, "load_line_data", lambda run_id, runs_root, repo_root: make_data(ptr if "train" in run_id else pte))
     monkeypatch.setattr(er := rs.er, "run_rows_path", lambda run_id, runs_root, repo_root, dataset: par_tr if "train" in run_id else par_te)
     p = {**P, "train_subsets": "data/vrdu/line/train_subsets.json", "test_subsets": "data/vrdu/line/test_subsets.json",
          "train_parents": "data/vrdu/line/train.json", "test_parents": "data/vrdu/line/test.json", "ablations": ["last", "context"],
@@ -602,7 +606,7 @@ def _corrupted_parents_run_setup(tmp_path, monkeypatch):
     c = judge_cols(f_te, ids)
     write_judge(runs, "clef-run", "clef", ids, np.where(f_te["y"], 0.8, 0.3), f_te["y"], "clef_relation_conditional", cell=c["cell"], size=c["size"])
     monkeypatch.setattr(rs, "REPO_ROOT", repo)
-    monkeypatch.setattr(rs.rr, "load_line_data", lambda run_id, runs_root, repo_root: make_data(ptr if "train" in run_id else pte))
+    monkeypatch.setattr(rs, "load_line_data", lambda run_id, runs_root, repo_root: make_data(ptr if "train" in run_id else pte))
     monkeypatch.setattr(rs.er, "run_rows_path", lambda run_id, runs_root, repo_root, dataset: par_tr if "train" in run_id else par_te)
     p = {**P, "train_subsets": "data/vrdu/line/train_subsets.json", "test_subsets": "data/vrdu/line/test_subsets.json",
          "train_parents": "data/vrdu/line/train.json", "test_parents": "data/vrdu/line/test.json", "ablations": [], "selection": CP,
@@ -741,7 +745,7 @@ def _planted_setup(tmp_path, monkeypatch):
     keys = {d: item_keys(its, LF, EQ) for d, its in items.items()}
     data = lambda par: {"rows": {(r["pair_id"], r["valid"]): r for r in par}, "eq": EQ, "item_keys": keys}
     monkeypatch.setattr(rs, "REPO_ROOT", repo)
-    monkeypatch.setattr(rs.rr, "load_line_data", lambda run_id, runs_root, repo_root: data(out["train"] if "train" in run_id else out["test"]))
+    monkeypatch.setattr(rs, "load_line_data", lambda run_id, runs_root, repo_root: data(out["train"] if "train" in run_id else out["test"]))
     monkeypatch.setattr(rs.er, "run_rows_path", lambda run_id, runs_root, repo_root, dataset: repo / "data" / "vrdu" / "line" / ("train.json" if "train" in run_id else "test.json"))
     monkeypatch.setattr(rs, "FIGURES_DIR", tmp_path / "figures")
     methods = {"m": "sum"}
@@ -803,3 +807,48 @@ def test_set_models_without_pca_runs_end_to_end_on_planted_pairs(tmp_path, monke
         assert m[f"m_{a}_control_seed_determinism"] == 1.0 and abs(m[f"m_{a}_control_train_label_shuffle_auroc"] - 0.5) < 0.2
     z = np.load(runs / "s3" / "artifacts" / "m_settf_model.npz")
     assert "pca_comps" not in z.files and "pca_mean" in z.files and "pca_scale" in z.files
+
+
+# ------------------------------------------------------------------------ samples of the LM's runs
+MINI = json.loads((ROOT / "tests/fixtures/relation_detection_mini/vrdu/line/train.json").read_text())
+
+
+def mini_split(rows=MINI):
+    """Spans of a run that judged ``rows``: one prompt per row, spans in shown order."""
+    cols, ordinal = defaultdict(list), defaultdict(int)
+    for r in rows:
+        o = ordinal[r["document_id"]]
+        ordinal[r["document_id"]] += 1
+        for pos, f in enumerate(r["fields"], start=1):
+            for c, v in (("doc_ids", r["document_id"]), ("row_ordinal", o), ("field", f), ("field_position", pos),
+                         ("value", r[f]), ("label_valid", r["field_errors"][f] is None),
+                         ("row_error_type", r["error_type"] or ""), ("pair_id", r["pair_id"]), ("cell", r["cell"])):
+                cols[c].append(v)
+    return {k: np.array(v) for k, v in cols.items()}
+
+
+def match_mini(split, rows=MINI):
+    return rs.match_samples(split, rs.group_rows(split), {"rows": {(r["pair_id"], r["valid"]): r for r in rows}})
+
+
+def test_group_rows_keeps_shown_order_and_rejects_a_mixed_sample():
+    s = mini_split()
+    g = rs.group_rows(s)
+    assert len(g) == len(MINI) and [x["fields"] for x in g] == [r["fields"] for r in MINI]
+    assert [x["valid"] for x in g] == [r["valid"] for r in MINI]
+    s["pair_id"][1] = "other"
+    with pytest.raises(AssertionError, match="varies"):
+        rs.group_rows(s)
+
+
+def test_match_samples_refuses_a_pair_not_judged_whole():
+    assert len(match_mini(mini_split())) == len(MINI) // 2
+    with pytest.raises(AssertionError, match="not judged whole"):
+        match_mini(mini_split(MINI[:-1]))
+
+
+def test_match_samples_refuses_a_span_that_disagrees_with_the_row_file():
+    s = mini_split()
+    s["value"][0] = "zz"
+    with pytest.raises(AssertionError, match="row file"):
+        match_mini(s)
