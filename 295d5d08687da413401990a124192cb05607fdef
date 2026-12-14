@@ -1,0 +1,24 @@
+[SIGNOFF 3d31a9e]: human comprehension and risk attestation
+
+Skeptical interview (domain-science profile) over the relation-rep branch against main. Initial answers on the field-set baseline, test-set selection, the stale-file check and the Gemma read token were corrected and re-probed. Full test suite at the reviewed commit: 437 passed.
+
+Signoff-Spec-Version: 1.0
+Signoff-Status: VERIFIED_BY_HUMAN
+Signoff-Timestamp: 2026-12-14T20:09:47Z
+Signoff-Base-SHA: eaac2b8f4220ca377f2e81239cac5712537eeb48
+Signoff-Reviewed-Commit-SHA: 3d31a9ef09d942d38fcfeb04880712bf799cec7d
+Signoff-Reviewed-Tree-SHA: 295d5d08687da413401990a124192cb05607fdef
+Signoff-Harness-ID: claude-code
+Signoff-Conversation-ID: 3316562f-bc63-40c5-8c33-9b8932d62a3a
+Signoff-Transcript-Digest: sha256:207bd4a32c62d103112dc6929f69ecd0fd436efa9f9cfe0e5900293def0541ed
+Signoff-Transcript-Bytes: 1253702
+Signoff-Tradeoff: Layer and raw-versus-PCA choices were made with test-row scores in view, so the reported test AUROCs may be optimistic; layers are to be selected on held-out documents before final reporting.
+Signoff-Tradeoff: Relation-set results cover only rows of intra-document corrupted parents, balanced within each (error type, field set) cell; they do not reflect natural label rates or other error types.
+Signoff-Tradeoff: Probe member activations have attended to earlier fields of the parent record, which the Clef and Jev judges do not see; hidden and visible rows must be read separately.
+Signoff-Risk: The .claude/settings.json ask list omits some scoring files (relation_set_detection, set_models, calibration_report, relation_set_kind_auroc, jev) and lists a removed file; to be fixed later.
+Signoff-Risk: The prefix-cache gate checks only the first 4 rows of a run at 0.15 per-span relative L2 (measured bf16 noise 0.126), so small or later-row cache defects would pass silently.
+Signoff-Risk: OCR context text is not hash-verified, so re-collecting activations on rebuilt text that differs would pass silently.
+Signoff-Risk: Intervals cover document resampling only, not seed, numerical, hardware or selection variation, and relation-set models have no paired AUROC-difference interval between them.
+Signoff-Risk: Gemma is read at the newline token and Qwen/Llama at the merged quote-newline token, so cross-model gaps are confounded with read position; no Gemma conclusion is drawn yet.
+Signoff-Verified-By: quinnk@bu.edu
+Signoff-Agent: harness=claude-code/N/A model=claude-sonnet-5-5 reasoning=medium interview=skeptical/domain-science/sha256:f8508fa3740f
